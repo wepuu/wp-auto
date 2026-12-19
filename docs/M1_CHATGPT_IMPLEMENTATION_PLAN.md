@@ -23,6 +23,15 @@
 
 ## C · 获得具体授权后进行公网试验
 
+### ChatGPT Business 私测入口
+
+1. 用 Business 管理员或所有者身份在网页版打开「插件 → ＋ → 添加自定义 MCP 服务器」。按[当前插件流程](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)逐个确认风险，无需先开开发者模式。先核对表单，暂不扫描或发布。
+2. 管理员在 WordPress 完成配对后，核对未授权挑战、资源发现及签发者。表单使用插件显示的完整 HTTPS 地址，路径为 `/wp-json/wp-auto/mcp`。不得填写网站首页、授权服务地址或再追加 `/mcp`。
+3. 选择 OAuth。仅在支持预定义公共客户端时使用已登记的 Client ID，按[认证指南](https://developers.openai.com/plugins/build/auth)核对管理页给出的精确回调。若要求密钥或只提供自动注册，暂停并记录选项。邮件服务密钥、WordPress 凭据均不能填入此表单。
+4. 仅在授权与回调配置就绪后，按[连接测试指南](https://developers.openai.com/plugins/deploy/connect-chatgpt)进行一次私有连接。只授予读取能力，单独核对离线访问请求。保持工作区发布关闭，工具扫描和真实调用分开取证。
+
+### 试验范围与验收
+
 先确认测试域名与 TLS、隔离资源、操作时间、客户端和站点、调用次数、退出与恢复范围。主机已有服务时须避开现有监听与路由。部署、域名或 Nginx 变更、真实 OTP、OAuth、MCP、Grant 和清理按具体授权执行。
 
 | 顺序 | 操作与通过条件 |

@@ -78,6 +78,12 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - 补充 [Provider 回调测试](../packages/oauth-provider/test/provider.test.ts)。本机针对两种预注册 HTTPS 回调分别省略 PKCE 挑战，验证 303 错误跳转返回唯一且精确的签发者、原始状态和预期错误，未签发授权码。禁止跟随跳转，没有向 ChatGPT 发送请求。Provider 8 项通过，0 跳过，测试项目类型检查、单文件 ESLint 和差异检查通过。该结果与 B 阶段有重叠，不累加。
 - 工作区操作界面未能初始化，无法核实预定义客户端配置及回调。未登记猜测的地址。未改变认证策略或连接器，控制面没有接收文章、工具输入或输出。
 
+### Business 私测准备
+
+- [官方权限说明](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)确认新版插件页可以直接添加自定义 MCP。Business 工作区需要管理员或所有者身份，无须另找开发者模式。用户已看到添加入口，当前角色、实际 OAuth 表单和客户端注册方式待核实。不能据此推断 Plus 的权限。
+- 在测试 WordPress 进程中核对 `rest_url('wp-auto/mcp')`，与预期完整 HTTPS 资源逐字一致。此项没有向 MCP 发起请求，不能证明路由可访问或已完成配对。
+- 控制服务到邮件服务的 TLS 验证通过。只读域名查询返回 HTTP 401，分类为仅发送权限，无法通过该接口核实发件域。此阶段未启用发信、未发送验证码，未将邮件凭据挂载至授权服务。
+
 ### 剩余验收
 
 - 真实 OTP、站点配对、ChatGPT OAuth、MCP 调用、跨会话续期、撤销传播和可信确认均为 `NOT_RUN`。真实试验前须明确操作范围，并单独开放所需路径及站点通信。当前只读入口不能用于登录或授权。
