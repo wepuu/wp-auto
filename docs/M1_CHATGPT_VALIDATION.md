@@ -144,8 +144,15 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - 本次客户端仅选择读取范围并关闭 OIDC。授权服务存储中 Session 和 Grant 各 1 条，刷新令牌家族 0 条。[Provider](../packages/oauth-provider/src/index.ts) 的访问令牌默认有效期为 300 秒。实际续期需单独核对离线访问请求、刷新轮换及后续站点调用。
 - 本轮已通过此前发生故障的创建与客户端识别阶段。站点元数据仍有同源尾斜杠跳转，管理页显示正确的资源与签发者。尚无逐请求证据确认 ChatGPT 使用了哪条发现路径。
 
+### 首次真实只读工具调用
+
+- 用户报告授权弹窗曾在未登录平台的另一个 Chrome 窗口打开，切回已登录的窗口后成功，并确认新对话中的健康检查成功。实际观察包含多次交互，无法逐次关联具体窗口。
+- 当前助手会话发现 23 个 WPAuto 工具，独立调用一次 `wp-auto-site-health` 成功。仅核对 HTTPS、REST、Abilities API、MCP Adapter 可用性和测试站版本匹配。权限回读仍为唯一活动的 `mcp:read` 授权。
+- 临时在 WordPress MCP 入口只记录 HTTP 状态码。用户报告成功后已有 3 个 200 和 1 个 202。独立调用后增加 2 个 200、1 个 202、1 个 400 和 1 个 499。仅凭状态码不能归因到具体方法或窗口。入口已恢复，匿名检查返回 401。控制面未接收工具参数或结果。
+- 授权库按类型汇总有 2 条已使用授权码、0 条刷新令牌、0 个刷新家族。观察到较晚的交互记录，无法证明跨令牌自动续期。后续应在同一已登录浏览器环境下核对离线范围、令牌签发和到期后轮换。
+
 ### 剩余验收
 
-- 真实 OTP 重新登录、站点配对和 ChatGPT 只读授权通过。MCP 工具调用为 `NOT_CONFIRMED`，跨会话续期、撤销传播和可信确认均为 `NOT_RUN`。仅限 M1 试验，不开放公开注册。
+- 真实 OTP 重新登录、站点配对、ChatGPT 只读授权和健康检查通过。跨令牌续期为 `NOT_CONFIRMED`，撤销传播和可信确认均为 `NOT_RUN`。仅限 M1 试验，不开放公开注册。
 - 个人用户目录资格及独立域名支持仍为 `NOT_CONFIRMED`。本地发现地址的 301 风险仍待真实客户端验证。源站证书有效期至 2027-03-19 UTC，自动续期尚未验证。
 - Hosted CI 和生产操作为 `NOT_RUN`。保持 `P3_FULL_ACCEPTANCE_PASS=False`、`READY_FOR_CONTROLLED_USE=False`、`NOT_READY_FOR_PUBLIC_REGISTRATION=True`。
