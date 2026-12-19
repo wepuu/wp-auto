@@ -6,6 +6,38 @@ Phase 2 is a control-plane product. MCP content and tool traffic are never
 routed through WePuu Platform. Moving between phases requires explicit approval
 and a validation record.
 
+## WPAuto V1 - ChatGPT for self-hosted WordPress
+
+**Next priority: M1, ChatGPT feasibility.** The target user is an individual
+site owner. Install `wp-auto-connector`, pair the site once and authorize
+ChatGPT for that site. Resume work across conversations while authorization
+remains valid. Draft and edit on request, then confirm publication, scheduling
+or changes to live content inside ChatGPT. WordPress executes the change.
+
+These are planned product milestones. Existing phase records and release
+decisions below remain in force. See the [architecture and validation plan](WPAUTO_CHATGPT_ARCHITECTURE_PLAN.md)
+for responsibilities, dependencies, failure handling and evidence.
+Follow the [M1 plan](M1_CHATGPT_IMPLEMENTATION_PLAN.md) and [validation record](M1_CHATGPT_VALIDATION.md).
+
+| Milestone | Outcome required to pass |
+| --- | --- |
+| M1 · ChatGPT feasibility | Verify direct site access, OAuth renewal and revocation in a supported workspace. Establish a viable directory route for independent site domains and a verifiable in-chat confirmation flow before promising either. |
+| M2 · Draft workflow | Create, edit and reopen one draft across chats. Verify categories, image prompts, featured media and Rank Math fields. A retry creates no duplicate. |
+| M3 · Confirmed publishing | After a new ADR and separate connector approval, verify immediate publication, scheduled publication and updates to live articles. Preserve the 23 existing tools and their draft restrictions. |
+| M4 · SEO and hosting | Verify Rank Math, Yoast and AIOSEO separately. Publish tested host requirements and explain blocked connections without proxying content. |
+| M5 · SaaS readiness | Demonstrate tenant and site isolation, revocation propagation, least privilege, content-free diagnostics and recovery. Record separate decisions for readiness, public registration and directory submission. |
+| M6 · Directory distribution | After approval, demonstrate discovery, self-service setup, reuse, confirmed publishing and disconnect with an eligible personal account, without workspace administrator help. |
+
+M1 starts with a technical trial. Only M6 establishes the personal user
+journey. R112 remains a separate persistent **read-only** candidate. P4-A
+console cutover retains its own approval path. No milestone here authorizes
+live tests, connector changes, deployment or registration.
+
+**Later targets** are V1.1 site health and SEO checks, V1.2 recurring content
+workflows, and V2.0 plugin-free access and other AI agents. Each requires
+its own design and review under the scope boundaries below. V1 maintenance
+is user-initiated. WordPress can execute an already confirmed schedule.
+
 ## Phase 2.0.0 - architecture freeze
 
 Status: accepted on 2026-09-15; documentation freeze complete.
