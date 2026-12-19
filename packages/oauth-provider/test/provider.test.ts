@@ -132,9 +132,54 @@ test('authorization provider publishes metadata and public-only JWKS through ext
   assert.deepEqual(metadata['code_challenge_methods_supported'], ['S256']);
   assert.equal(metadata['authorization_response_iss_parameter_supported'], true);
   assert.deepEqual(metadata['scopes_supported'], ['openid', 'offline_access']);
+  const discovery = await fetch(`${base}/.well-known/oauth-authorization-server`, { redirect: 'manual' });
+  assert.equal(discovery.status, 200);
+  const oauth = await discovery.json() as Record<string, unknown>;
+  for (const field of ['issuer', 'authorization_endpoint', 'token_endpoint', 'revocation_endpoint', 'jwks_uri']) {
+    assert.equal(typeof oauth[field], 'string', field);
+    assert.equal(oauth[field], metadata[field], field);
+  }
+  assert.deepEqual(oauth['code_challenge_methods_supported'], ['S256']);
+  assert.equal(oauth['authorization_response_iss_parameter_supported'], true);
+  const methods = oauth['token_endpoint_auth_methods_supported'];
+  assert.ok(Array.isArray(methods) && methods.includes('none'), 'public_client_auth_method');
+  assert.equal(oauth['registration_endpoint'], undefined);
   const jwks = await (await fetch(`${base}/jwks`)).json() as { keys: Array<Record<string, unknown>> };
   assert.equal(jwks.keys[0]?.['kid'], 'kms-key-0001');
   assert.equal(jwks.keys[0]?.['d'], undefined);
+});
+
+test('M1 predefined web clients accept only their registered HTTPS callback', async () => {
+  const stable = 'https://chatgpt.com/connector_platform_oauth_redirect';
+  const specific = 'https://chatgpt.com/connector/oauth/m1-example';
+  const provider = await createAuthorizationProvider({
+    issuer: 'https://auth.example.test',
+    cookieKeys: ['a'.repeat(32), 'b'.repeat(32)],
+    keyCustody: fakeCustody(),
+    adapter: memoryAdapter(),
+    clients: [
+      { clientId: 'm1-stable', redirectUris: [stable] },
+      { clientId: 'm1-specific', redirectUris: [specific] }
+    ],
+    resourceRegistry: new DenyAllResourceRegistry(),
+    grantClaimsResolver: new DenyAllGrantClaimsResolver(),
+    accountRegistry: new DenyAllAccountRegistry()
+  });
+  for (const [id, registered, other] of [
+    ['m1-stable', stable, specific], ['m1-specific', specific, stable]
+  ] as const) {
+    const client = await provider.Client.find(id);
+    assert.ok(client);
+    assert.equal(client.tokenEndpointAuthMethod, 'none');
+    for (const uri of [registered, other, registered + '/', registered + '?x=1', registered.replace('https:', 'http:')]) {
+      const request = new URL('/auth', provider.issuer);
+      request.searchParams.set('client_id', id);
+      request.searchParams.set('redirect_uri', uri);
+      assert.equal(await allowRegisteredNativeLoopbackPort(provider, request), uri === registered);
+      assert.equal(client.redirectUriAllowed(uri), uri === registered);
+    }
+    assert.deepEqual(client.redirectUris, [registered]);
+  }
 });
 
 test('JWKS publishes active then overlap keys without private material', async (t) => {

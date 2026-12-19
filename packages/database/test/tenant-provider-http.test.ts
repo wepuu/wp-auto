@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { CompactSign, exportJWK, generateKeyPair, importJWK, jwtVerify } from 'jose';
 import { createAccountAuth, ACCOUNT_AUTH_CLIENT_IP_HEADER, ACCOUNT_AUTH_DELIVERY_ID_HEADER } from '../../account-auth/src/index.js';
 import { GrantService } from '@wepuu/pairing';
@@ -15,9 +15,7 @@ import { PostgresAccountAuthLinkStore, PostgresAccountWorkspaceStore, PostgresGr
 import { p3dDatabaseUrl, p3dFixture } from './p3d-fixture.js';
 
 const issuer = 'https://auth.tenant-p3d.example.test';
-const clientId = 'wepuu-e2e-lifecycle';
 const otherClient = 'wepuu-p3d-secondary';
-const callback = 'http://127.0.0.1:49152/callback';
 const resources = ['https://a.tenant-p3d.example.test/wp-json/wp-auto/mcp', 'https://b.tenant-p3d.example.test/wp-json/wp-auto/mcp'];
 const sites = ['site_P3D_TENANT_A', 'site_P3D_TENANT_B'];
 const grants = ['grant_P3D_TENANT_A', 'grant_P3D_TENANT_B'];
@@ -70,9 +68,18 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-test('P3-D real Control/Authorization HTTP and Provider reject cross-account Tenant Consent, Code and Session substitution', {
-  skip: p3dDatabaseUrl === undefined, timeout: 120_000
-}, async (t) => {
+const options = { skip: p3dDatabaseUrl === undefined, timeout: 120_000 };
+test('P3-D real Control/Authorization HTTP and Provider reject cross-account Tenant Consent, Code and Session substitution',
+  options, (t) => exerciseClient(t, 'native'));
+
+// Only the registered callback is external. Browser.request never follows it.
+test('M1 simulated ChatGPT HTTPS client keeps tenant bindings on exchange, refresh and revocation',
+  options, (t) => exerciseClient(t, 'web'));
+
+async function exerciseClient(t: TestContext, mode: 'native' | 'web') {
+  const clientId = mode === 'native' ? 'wepuu-e2e-lifecycle' : 'm1-simulated-web';
+  const callback = mode === 'native' ? 'http://127.0.0.1:49152/callback'
+    : 'https://chatgpt.com/connector_platform_oauth_redirect';
   const { database, databaseUrl, pool, directory, cleanup } = await p3dFixture(t);
   const rsa = generateKeyPairSync('rsa', { modulusLength: 3072 });
   const passphrase = randomBytes(32).toString('base64url');
@@ -95,10 +102,19 @@ test('P3-D real Control/Authorization HTTP and Provider reject cross-account Ten
   await signing.publish({ kid: key.kid, custodyReference: 'p3d', publicJwk: key.publicJwk,
     publishedAt: new Date(Date.now() - 21 * 60_000) });
   assert.equal(await signing.activate(key.kid), true);
-  await new PostgresOAuthClientRepository(database).provisionP3aLifecycleTestClient();
-  await pool.query(`INSERT INTO oauth.clients (client_id,registration_mode,redirect_uris,metadata_digest,status)
-    VALUES ($1,'pre-registered',$2::jsonb,$3,'active')`, [otherClient, JSON.stringify(['http://127.0.0.1/callback']),
-    createHash('sha256').update(JSON.stringify({ clientId: otherClient, redirectUris: ['http://127.0.0.1/callback'] })).digest('hex')]);
+  async function register(id: string, redirect: string) {
+    const digest = createHash('sha256').update(JSON.stringify({ clientId: id, redirectUris: [redirect] })).digest('hex');
+    await pool.query(`INSERT INTO oauth.clients (client_id,registration_mode,redirect_uris,metadata_digest,status)
+      VALUES ($1,'pre-registered',$2::jsonb,$3,'active')`, [id, JSON.stringify([redirect]), digest]);
+  }
+  if (mode === 'native') {
+    await new PostgresOAuthClientRepository(database).provisionP3aLifecycleTestClient();
+    await register(otherClient, 'http://127.0.0.1/callback');
+  } else {
+    // Both clients need a valid callback to exercise the tenant checks, not just redirect validation.
+    await register(clientId, callback);
+    await register(otherClient, callback);
+  }
   let currentOtp = '';
   const auth = createAccountAuth({ databaseUrl, applicationName: 'p3d-tenant-login', publicOrigin: issuer, secrets,
     otpSendProtection: { key: randomBytes(32) },
@@ -202,12 +218,12 @@ test('P3-D real Control/Authorization HTTP and Provider reject cross-account Ten
     assert.equal((await controlRequest(i, `/v1/tenants/${accounts[i]?.homeTenantId}/grants/${grants[i]}/complete`, proofs[i])).status, 204, 'own_signed_consent');
   }
 
-  async function interaction(actor: number, resourceIndex: number, selectedClient = clientId) {
+  async function interaction(actor: number, resourceIndex: number, selectedClient = clientId, scope = 'mcp:read') {
     const jar = browsers[actor]; assert.ok(jar);
     const verifier = randomBytes(32).toString('base64url');
     const state = randomBytes(24).toString('base64url');
     const params = new URLSearchParams({ client_id: selectedClient, response_type: 'code', redirect_uri: callback,
-      resource: resources[resourceIndex] ?? '', scope: 'mcp:read', prompt: 'consent', state,
+      resource: resources[resourceIndex] ?? '', scope, prompt: 'consent', state,
       code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') });
     let path = `/auth?${params}`;
     for (let i = 0; i < 12; i++) {
@@ -225,9 +241,9 @@ test('P3-D real Control/Authorization HTTP and Provider reject cross-account Ten
     }
     throw new Error('test_redirect_limit');
   }
-  async function code(actor: number) {
+  async function code(actor: number, scope = 'mcp:read') {
     const jar = browsers[actor]; assert.ok(jar);
-    const request = await interaction(actor, actor);
+    const request = await interaction(actor, actor, clientId, scope);
     assert.equal(request.bootstrap, undefined, 'own_grant_resolved');
     const page = await jar.request(request.path);
     const csrf = /name="csrf" value="([^"]+)"/u.exec(await page.text())?.[1]; assert.ok(csrf);
@@ -237,6 +253,7 @@ test('P3-D real Control/Authorization HTTP and Provider reject cross-account Ten
       const location = response.headers.get('location'); assert.ok(location);
       const target = new URL(location, issuer);
       if (target.origin === new URL(callback).origin) {
+        assert.equal(target.pathname === new URL(callback).pathname && !target.hash, true, 'exact_callback');
         assert.equal(target.searchParams.get('iss') === issuer, true);
         assert.equal(target.searchParams.get('state') === request.state, true);
         const value = target.searchParams.get('code'); assert.ok(value);
@@ -246,18 +263,19 @@ test('P3-D real Control/Authorization HTTP and Provider reject cross-account Ten
     }
     throw new Error('test_resume_limit');
   }
+  // Web token requests are server-to-server, without the account's browser cookie.
+  const endpoint = new Browser(`http://127.0.0.1:${port}`);
   const exchange = (actor: number, request: { code: string; verifier: string }, resourceIndex = actor, selectedClient = clientId) => {
-    const jar = browsers[actor]; assert.ok(jar);
+    const jar = mode === 'web' ? endpoint : browsers[actor]; assert.ok(jar);
     return jar.request('/token', new URLSearchParams({ grant_type: 'authorization_code', client_id: selectedClient,
       code: request.code, code_verifier: request.verifier, redirect_uri: callback, resource: resources[resourceIndex] ?? '' }));
   };
-  async function ownToken(i: number) {
-    const response = await exchange(i, await code(i));
+  async function checkToken(i: number, response: Response, offline: boolean) {
     const body = await response.json() as { access_token: string; refresh_token?: string; error?: string };
     const category = ['invalid_grant', 'invalid_request', 'invalid_target', 'invalid_scope', 'access_denied'].includes(body.error ?? '')
       ? body.error : 'unknown';
     assert.equal(response.status, 200, `own_code_exchange_${category}`);
-    assert.equal(body.refresh_token, undefined);
+    assert.equal(typeof body.refresh_token, offline ? 'string' : 'undefined');
     const verified = await jwtVerify(body.access_token, await importJWK(key.publicJwk, 'RS256'), { issuer, audience: resources[i], algorithms: ['RS256'] });
     const p = verified.payload;
     assert.equal(verified.protectedHeader.typ, 'at+jwt');
@@ -265,6 +283,10 @@ test('P3-D real Control/Authorization HTTP and Provider reject cross-account Ten
     assert.equal(p.sub === accounts[i]?.accountId && p['tenant_id'] === accounts[i]?.homeTenantId
       && p['site_id'] === sites[i] && p['grant_id'] === grants[i] && p['client_id'] === clientId
       && p.aud === resources[i] && p['scope'] === 'mcp:read', true, 'exact_own_token_binding');
+    return body.refresh_token;
+  }
+  async function ownToken(i: number) {
+    await checkToken(i, await exchange(i, await code(i)), false);
   }
   await ownToken(0); await ownToken(1);
   const baseline = JSON.stringify((await pool.query('SELECT tenant_id,id,site_id,subject_id,client_id,status,scopes,updated_at FROM platform.grants ORDER BY id')).rows);
@@ -299,4 +321,29 @@ test('P3-D real Control/Authorization HTTP and Provider reject cross-account Ten
     const grant = artifacts.rows.find((r) => r.artifact_id === grants[i]);
     assert.equal(grant?.payload.accountId === accounts[i]?.accountId && grant?.payload.clientId === clientId, true);
   }
-});
+  if (mode === 'web') {
+    // Request offline access explicitly. The token endpoint must work without browser cookies.
+    async function issue(index: number) {
+      const request = await code(index, 'mcp:read offline_access');
+      const token = await checkToken(index, await exchange(index, request), true);
+      assert.ok(token);
+      return token;
+    }
+    const refresh = (index: number, token: string) => endpoint.request('/token', new URLSearchParams({
+      client_id: clientId, grant_type: 'refresh_token', refresh_token: token, resource: resources[index] ?? ''
+    }));
+    const first = await issue(0);
+    const other = await issue(1);
+    const rotated = await checkToken(0, await refresh(0, first), true);
+    assert.ok(rotated && rotated !== first, 'refresh_rotated');
+    const revoked = await endpoint.request('/token/revocation', new URLSearchParams({
+      client_id: clientId, token: other, token_type_hint: 'refresh_token'
+    }));
+    assert.equal(revoked.status, 200);
+    const denied = await refresh(1, other);
+    assert.equal(denied.status, 400);
+    const result = await denied.json() as Record<string, unknown>;
+    assert.ok(result['error'] === 'invalid_grant' && !('access_token' in result) && !('refresh_token' in result));
+    await checkToken(0, await refresh(0, rotated), true);
+  }
+}
