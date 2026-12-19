@@ -52,7 +52,27 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 
 模拟回调只检查重定向目标，浏览器不跟随外部链接。合成令牌在测试进程内校验。WordPress 请求留在临时容器内，未向控制面发送内容、工具参数或结果。未运行 R112、未改冻结输入。真实跨对话续期、自然到期、撤销事件送达站点和个人用户分发仍需单独证据。
 
-## C · 外部验证
+## C · 测试环境部署与外部验证
 
-- 测试主机只读预检已完成。公网部署和真实 ChatGPT 授权、调用、刷新、撤销及确认均为 `NOT_RUN`。
-- Hosted CI 和生产操作为 `NOT_RUN`。M1 未通过完整验收，保持 `P3_FULL_ACCEPTANCE_PASS=False`、`READY_FOR_CONTROLLED_USE=False`、`NOT_READY_FOR_PUBLIC_REGISTRATION=True`。
+**2026-12-19 UTC · 测试环境部署通过，M1 端到端验收未完成。** 基于 `c3cd9f4` 构建独立镜像，复用测试机已有的 Docker、宝塔 Nginx 和 Cloudflare 解析。两个测试域名的独立 HTTPS 配置已生效。当前仅开放站点首页、所需静态资源、就绪和公开发现信息。
+
+| 项目 | 核验结果 |
+| --- | --- |
+| 隔离部署 | 控制服务、授权服务、PostgreSQL、WordPress 和 MariaDB 共 5 个容器均为 healthy。应用端口仅绑定回环地址。两个数据库独立，未使用生产数据 |
+| PostgreSQL | 先确认新库的业务表数为 0。单独初始化并回读 001–013、015，共 14 个文件，未执行编号 014。服务启动不执行迁移 |
+| 密钥 | 用项目工具生成独立测试密钥，公钥发布满 20 分钟后激活。数据库中仅有 1 把活动密钥。源站与边缘返回同一把 RS256 公钥，未发现私钥字段 |
+| WordPress | 6.9.4，PHP 8.3.31，连接器 0.1.0。安装前核对 ZIP 清单 789 项。插件已激活，注册关闭，站点未配对 |
+| HTTPS 与发现 | 源站与边缘首页、授权服务就绪、OIDC 和 OAuth 发现、JWKS 均返回 200。两个发现文档的 issuer 和端点来源正确，支持 S256、公共客户端和离线范围，未公布动态注册入口 |
+| 访问边界 | 内部指标、账号登录及 WordPress 登录在源站与边缘均返回 404。邮件发送关闭，使用模拟邮件配置。OAuth 客户端、平台站点与 Grant 的计数均为 0 |
+
+### 部署中发现的问题
+
+- 初次启动时 Compose 把临时文件系统的挂载选项拆成多个路径，Docker 在初始化前拒绝启动。复核新库仍为空后，修正挂载语法，再执行一次初始化。宝塔签发结果首次未回传完整状态，核对已有有效订单及证书后直接复用，未重复签发。
+- 本机初次统计 JWKS 得到 0。PowerShell 将 `application/jwk-set+json` 响应作为字节数组返回。先按 UTF-8 解码再解析，复核为 1 把公钥。
+- 首页两个带版本号的 WordPress 核心脚本初次返回 404。只为这两个路径处理单一版本参数，修正后源站和边缘均返回 200。源站回读与无参数脚本内容相同，附加参数仍被拒绝。保留本次修改前的测试虚拟主机配置。
+
+### 剩余验收
+
+- 真实 OTP、站点配对、ChatGPT OAuth、MCP 调用、跨会话续期、撤销传播和可信确认均为 `NOT_RUN`。真实试验前须明确操作范围，并单独开放所需路径及站点通信。当前只读入口不能用于登录或授权。
+- 个人用户目录资格及独立域名支持仍为 `NOT_CONFIRMED`。本地发现地址的 301 风险仍待真实客户端验证。源站证书有效期至 2027-03-19 UTC，自动续期尚未验证。
+- Hosted CI 和生产操作为 `NOT_RUN`。保持 `P3_FULL_ACCEPTANCE_PASS=False`、`READY_FOR_CONTROLLED_USE=False`、`NOT_READY_FOR_PUBLIC_REGISTRATION=True`。
