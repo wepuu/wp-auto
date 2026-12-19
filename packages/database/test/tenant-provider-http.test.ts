@@ -218,13 +218,15 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web') {
     assert.equal((await controlRequest(i, `/v1/tenants/${accounts[i]?.homeTenantId}/grants/${grants[i]}/complete`, proofs[i])).status, 204, 'own_signed_consent');
   }
 
-  async function interaction(actor: number, resourceIndex: number, selectedClient = clientId, scope = 'mcp:read') {
+  async function interaction(actor: number, resourceIndex: number, selectedClient = clientId, scope = 'mcp:read',
+    explicitConsent = true) {
     const jar = browsers[actor]; assert.ok(jar);
     const verifier = randomBytes(32).toString('base64url');
     const state = randomBytes(24).toString('base64url');
     const params = new URLSearchParams({ client_id: selectedClient, response_type: 'code', redirect_uri: callback,
-      resource: resources[resourceIndex] ?? '', scope, prompt: 'consent', state,
+      resource: resources[resourceIndex] ?? '', scope, state,
       code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') });
+    if (explicitConsent) params.set('prompt', 'consent');
     let path = `/auth?${params}`;
     for (let i = 0; i < 12; i++) {
       const response = await jar.request(path);
@@ -241,9 +243,9 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web') {
     }
     throw new Error('test_redirect_limit');
   }
-  async function code(actor: number, scope = 'mcp:read') {
+  async function code(actor: number, scope = 'mcp:read', explicitConsent = true) {
     const jar = browsers[actor]; assert.ok(jar);
-    const request = await interaction(actor, actor, clientId, scope);
+    const request = await interaction(actor, actor, clientId, scope, explicitConsent);
     assert.equal(request.bootstrap, undefined, 'own_grant_resolved');
     const page = await jar.request(request.path);
     const csrf = /name="csrf" value="([^"]+)"/u.exec(await page.text())?.[1]; assert.ok(csrf);
@@ -287,6 +289,11 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web') {
   }
   async function ownToken(i: number) {
     await checkToken(i, await exchange(i, await code(i)), false);
+  }
+  if (mode === 'web') {
+    // A first-time approval page alone does not preserve offline_access without prompt=consent.
+    const request = await code(0, 'mcp:read offline_access', false);
+    await checkToken(0, await exchange(0, request), false);
   }
   await ownToken(0); await ownToken(1);
   const baseline = JSON.stringify((await pool.query('SELECT tenant_id,id,site_id,subject_id,client_id,status,scopes,updated_at FROM platform.grants ORDER BY id')).rows);
