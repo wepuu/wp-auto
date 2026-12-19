@@ -354,6 +354,7 @@ export class PostgresControlStore implements ControlStore {
 }
 
 export interface ControlApiOptions {
+  readonly testOtpRecipient?: string;
   readonly identityProvider: AccountIdentityProvider;
   readonly store: ControlStore;
   readonly audit: SecurityAuditSink;
@@ -622,6 +623,11 @@ function correlationId(): string {
 }
 
 export function buildControlApi(options: ControlApiOptions): FastifyInstance {
+  const testRecipient = options.testOtpRecipient === undefined
+    ? undefined : normalizeAccountEmail(options.testOtpRecipient);
+  function checkRecipient(email: string): void {
+    if (testRecipient !== undefined && testRecipient !== email) throw new PlatformError('forbidden', 403);
+  }
   const authOrigin = new URL(options.authOrigin ?? options.publicOrigin ?? 'https://platform.example.test').origin;
   const appOrigin = new URL(options.appOrigin ?? options.publicOrigin ?? authOrigin).origin;
   const splitOrigins = authOrigin !== appOrigin;
@@ -1170,6 +1176,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         message: 'Enter a valid email address.'
       }));
     }
+    checkRecipient(email);
     await options.loginTransactions.bindEmail(form.transaction, form.csrf, email);
     const deliveryId = randomBytes(18).toString('base64url');
     const response = await accountAuthPost(request, '/email-otp/send-verification-otp', {
@@ -1229,6 +1236,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
     } catch {
       throw new PlatformError('invalid_request', 400);
     }
+    checkRecipient(email);
     await options.loginTransactions.bindEmail(form.transaction, form.csrf, email);
 
     const currentSession = await options.accountAuth.getSession(accountAuthHeaders(request.headers));

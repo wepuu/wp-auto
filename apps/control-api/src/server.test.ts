@@ -614,6 +614,35 @@ void test('hashed server-side session authenticates mutations and idempotency ke
   await app.close();
 });
 
+void test('M1 test recipient blocks other addresses before binding or dispatch', async (t) => {
+  const accountAuth = new StaticAccountAuth();
+  const transactions = new MemoryLoginTransactions();
+  const app = buildControlApi({
+    identityProvider: new StaticIdentity(), store: new StaticStore(), audit: new MemoryAudit(),
+    accountAuth, loginTransactions: transactions, testOtpRecipient: 'M1@Example.test',
+    publicOrigin: 'https://platform.example.test'
+  });
+  t.after(() => app.close());
+  const start = await app.inject({ method: 'GET', url: '/v1/account/login' });
+  const csrf = /name="csrf" value="([A-Za-z0-9_-]{43})"/u.exec(start.body)?.[1];
+  assert.ok(csrf);
+  const cookie = String(start.headers['set-cookie']).split(';', 1)[0] ?? '';
+  const submit = (path: string, email: string) => app.inject({
+    method: 'POST', url: '/v1/account/email/' + path,
+    headers: { origin: 'https://platform.example.test', cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    payload: new URLSearchParams({
+      csrf, transaction: transactions.token, email, ...(path === 'verify' ? { otp: '000000' } : {})
+    }).toString()
+  });
+  for (const path of ['send', 'resend', 'verify']) {
+    assert.equal((await submit(path, 'other@example.test')).statusCode, 403);
+    assert.equal(transactions.boundEmail, undefined);
+    assert.equal(accountAuth.lastRequest, undefined);
+  }
+  assert.equal((await submit('send', 'm1@example.test')).statusCode, 200);
+  assert.equal(transactions.boundEmail, 'm1@example.test');
+});
+
 void test('Email OTP login protects return state and reaches Better Auth through the HTTP handler', async () => {
   const accountAuth = new StaticAccountAuth();
   const transactions = new MemoryLoginTransactions();

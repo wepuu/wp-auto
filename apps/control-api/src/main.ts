@@ -150,6 +150,8 @@ const grants = platformIssuer === undefined || consentSigner === undefined || gr
   }
 };
 const app = buildControlApi({
+  ...(process.env['WEPUU_DEPLOYMENT_MODE'] === 'test' && process.env['WEPUU_TEST_OTP_RECIPIENT'] !== undefined
+    ? { testOtpRecipient: process.env['WEPUU_TEST_OTP_RECIPIENT'] } : {}),
   identityProvider: new BetterAuthAccountIdentityProvider({
     auth: accountAuth,
     links: accountAuthLinks,
