@@ -138,8 +138,14 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - 保留地址校验、来源和 CSRF 校验、发送记录及单次投递认领。新验证码替换旧码，验证仍受有效期、尝试次数和验证速率限制。测试配置不涉及工具输入、输出和站点内容。恢复原策略时移除重复登录配置并恢复原控制服务及重发前入口。
 - 12 项离线测试通过，含模拟连续发送、普通额度拒绝、非指定邮箱拒绝、测试模式限制、会话与租户检查。控制服务构建、ESLint 和差异检查通过。部署文件指纹与构建一致。登录页、同意页和就绪检查返回 200，重发 GET 返回 405，缺少 CSRF 的空 POST 返回 403。部署核验时过去 24 小时实际发送尝试仍为 1，真实重复收信待用户验证。
 
+### ChatGPT Business 真实连接
+
+- 用户确认重新登录成功，点击连接后在 ChatGPT 插件列表看到了 WPAuto。测试库回读邮件投递接受记录 2 条，预注册客户端 1 个，活动站点 1 个，活动授权 1 条。按租户和站点联合匹配后，资源地址及客户端均正确，授权范围精确为 `mcp:read`。
+- 本次客户端仅选择读取范围并关闭 OIDC。授权服务存储中 Session 和 Grant 各 1 条，刷新令牌家族 0 条。[Provider](../packages/oauth-provider/src/index.ts) 的访问令牌默认有效期为 300 秒。实际续期需单独核对离线访问请求、刷新轮换及后续站点调用。
+- 本轮已通过此前发生故障的创建与客户端识别阶段。站点元数据仍有同源尾斜杠跳转，管理页显示正确的资源与签发者。尚无逐请求证据确认 ChatGPT 使用了哪条发现路径。
+
 ### 剩余验收
 
-- 真实 OTP 登录和站点配对通过。ChatGPT OAuth、MCP 工具调用、跨会话续期、撤销传播和可信确认均为 `NOT_RUN`。仅限 M1 试验，不开放公开注册。
+- 真实 OTP 重新登录、站点配对和 ChatGPT 只读授权通过。MCP 工具调用为 `NOT_CONFIRMED`，跨会话续期、撤销传播和可信确认均为 `NOT_RUN`。仅限 M1 试验，不开放公开注册。
 - 个人用户目录资格及独立域名支持仍为 `NOT_CONFIRMED`。本地发现地址的 301 风险仍待真实客户端验证。源站证书有效期至 2027-03-19 UTC，自动续期尚未验证。
 - Hosted CI 和生产操作为 `NOT_RUN`。保持 `P3_FULL_ACCEPTANCE_PASS=False`、`READY_FOR_CONTROLLED_USE=False`、`NOT_READY_FOR_PUBLIC_REGISTRATION=True`。
