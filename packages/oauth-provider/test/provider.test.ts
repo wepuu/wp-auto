@@ -149,7 +149,7 @@ test('authorization provider publishes metadata and public-only JWKS through ext
   assert.equal(jwks.keys[0]?.['d'], undefined);
 });
 
-test('M1 predefined web clients accept only their registered HTTPS callback', async () => {
+test('M1 predefined web clients enforce exact callbacks and identify the issuer on errors', async (t) => {
   const stable = 'https://chatgpt.com/connector_platform_oauth_redirect';
   const specific = 'https://chatgpt.com/connector/oauth/m1-example';
   const provider = await createAuthorizationProvider({
@@ -165,6 +165,11 @@ test('M1 predefined web clients accept only their registered HTTPS callback', as
     grantClaimsResolver: new DenyAllGrantClaimsResolver(),
     accountRegistry: new DenyAllAccountRegistry()
   });
+  const server = createServer(provider.callback());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error === undefined ? resolve() : reject(error))));
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object');
   for (const [id, registered, other] of [
     ['m1-stable', stable, specific], ['m1-specific', specific, stable]
   ] as const) {
@@ -179,6 +184,20 @@ test('M1 predefined web clients accept only their registered HTTPS callback', as
       assert.equal(client.redirectUriAllowed(uri), uri === registered);
     }
     assert.deepEqual(client.redirectUris, [registered]);
+    // Omit the required PKCE challenge. Never follow the external redirect.
+    const params = new URLSearchParams({
+      client_id: id, redirect_uri: registered, response_type: 'code', state: 'm1-error-check'
+    });
+    const response = await fetch(`http://127.0.0.1:${address.port}/auth?${params}`, { redirect: 'manual' });
+    assert.equal(response.status, 303);
+    const location = response.headers.get('location');
+    assert.ok(location);
+    const target = new URL(location);
+    assert.equal(target.origin + target.pathname, registered);
+    assert.deepEqual(target.searchParams.getAll('iss'), [provider.issuer]);
+    assert.equal(target.searchParams.get('state'), 'm1-error-check');
+    assert.equal(target.searchParams.get('error'), 'invalid_request');
+    assert.equal(target.searchParams.has('code'), false);
   }
 });
 

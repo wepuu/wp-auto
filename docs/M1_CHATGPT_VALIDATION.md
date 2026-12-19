@@ -71,6 +71,13 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - 本机初次统计 JWKS 得到 0。PowerShell 将 `application/jwk-set+json` 响应作为字节数组返回。先按 UTF-8 解码再解析，复核为 1 把公钥。
 - 首页两个带版本号的 WordPress 核心脚本初次返回 404。只为这两个路径处理单一版本参数，修正后源站和边缘均返回 200。源站回读与无参数脚本内容相同，附加参数仍被拒绝。保留本次修改前的测试虚拟主机配置。
 
+### 真实连接前的核对
+
+- 测试环境的登录页面、配对页面及其脚本在内部 HTTP 检查中均返回 200。公网入口仍限制请求方法并移除会话信息，站点出站通信仍受限。真实邮件发送尚未配置。未发起登录或配对。
+- 公网 OIDC 与 OAuth 发现文档均声明支持授权响应签发者标识，且 issuer 与预期一致。两者均支持公共客户端，未声明 CIMD 或 DCR。依照 [OpenAI 认证指南](https://developers.openai.com/plugins/build/auth)，仍须核对配对后的资源元数据及管理页显示的精确回调地址，不能仅据此选用固定回调。
+- 补充 [Provider 回调测试](../packages/oauth-provider/test/provider.test.ts)。本机针对两种预注册 HTTPS 回调分别省略 PKCE 挑战，验证 303 错误跳转返回唯一且精确的签发者、原始状态和预期错误，未签发授权码。禁止跟随跳转，没有向 ChatGPT 发送请求。Provider 8 项通过，0 跳过，测试项目类型检查、单文件 ESLint 和差异检查通过。该结果与 B 阶段有重叠，不累加。
+- 工作区操作界面未能初始化，无法核实预定义客户端配置及回调。未登记猜测的地址。未改变认证策略或连接器，控制面没有接收文章、工具输入或输出。
+
 ### 剩余验收
 
 - 真实 OTP、站点配对、ChatGPT OAuth、MCP 调用、跨会话续期、撤销传播和可信确认均为 `NOT_RUN`。真实试验前须明确操作范围，并单独开放所需路径及站点通信。当前只读入口不能用于登录或授权。
