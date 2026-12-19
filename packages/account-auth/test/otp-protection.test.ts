@@ -5,7 +5,32 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { accountAuthFromEnvironment, DEFAULT_OTP_SEND_LIMITS, validateOtpSendLimits } from '../src/index.js';
+import { accountAuthFromEnvironment, DEFAULT_OTP_SEND_LIMITS, PostgresOtpSendQuota, validateOtpSendLimits } from '../src/index.js';
+
+test('repeat test login retains reservations while normal send limits still reject', async () => {
+  const now = new Date();
+  let inserted = 0;
+  const client = {
+    async query(sql: string) {
+      if (sql.includes('AS now')) return { rows: [{ now }] };
+      if (sql.includes('AS recipient')) return { rows: [{ recipient: true, reserved_at: now }] };
+      if (sql.startsWith('INSERT')) inserted++;
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client } as unknown as ConstructorParameters<typeof PostgresOtpSendQuota>[0];
+  const limits = { recipientHourlyMax: 1, recipientDailyMax: 1, globalDailyMax: 1 };
+  const key = randomBytes(32);
+  const email = 'one@example.test';
+  const normal = new PostgresOtpSendQuota(pool, key, limits);
+  assert.equal((await normal.reserve(email)).allowed, false);
+  const repeat = new PostgresOtpSendQuota(pool, key, limits, email);
+  await assert.rejects(repeat.reserve('other@example.test'), { message: 'otp_test_recipient_mismatch' });
+  assert.equal((await repeat.reserve(email)).allowed, true);
+  assert.equal((await repeat.reserve(email)).allowed, true);
+  assert.equal(inserted, 2);
+});
 
 test('OTP limits have explicit bounds and daily quota cannot be below hourly quota', () => {
   assert.deepEqual(validateOtpSendLimits(DEFAULT_OTP_SEND_LIMITS), { recipientHourlyMax: 3, recipientDailyMax: 6, globalDailyMax: 100 });
@@ -34,6 +59,11 @@ test('runtime writer requires protected quota key and bounded config; reader nee
     WEPUU_EMAIL_OTP_GLOBAL_DAILY_MAX: '0' }, writer), { message: 'WEPUU_EMAIL_OTP_GLOBAL_DAILY_MAX_invalid' });
   await assert.rejects(accountAuthFromEnvironment({ ...env, WEPUU_EMAIL_OTP_LIMIT_HMAC_KEY_FILE: keyFile,
     WEPUU_EMAIL_OTP_SEND_ENABLED: 'yes' }, writer), { message: 'otp_send_enabled_invalid' });
+  const repeat = { ...env, WEPUU_EMAIL_OTP_LIMIT_HMAC_KEY_FILE: keyFile, WEPUU_TEST_REPEAT_LOGIN: 'true' };
+  await assert.rejects(accountAuthFromEnvironment({ ...repeat, WEPUU_DEPLOYMENT_MODE: 'test' }, writer),
+    { message: 'otp_repeat_login_test_only' });
+  await assert.rejects(accountAuthFromEnvironment({ ...repeat, WEPUU_DEPLOYMENT_MODE: 'production',
+    WEPUU_TEST_OTP_RECIPIENT: 'one@example.test' }, writer), { message: 'otp_repeat_login_test_only' });
   await writeFile(keyFile, 'SECRET_BAD_KEY_SENTINEL');
   await assert.rejects(accountAuthFromEnvironment({ ...env, WEPUU_EMAIL_OTP_LIMIT_HMAC_KEY_FILE: keyFile }, writer), { message: 'otp_send_key_invalid' });
   const reader = await accountAuthFromEnvironment(env, { applicationName: 'otp-reader-test', databaseRole: 'wepuu_account_auth_reader' });

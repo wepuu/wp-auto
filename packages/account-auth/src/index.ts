@@ -107,7 +107,7 @@ export interface CreateAccountAuthOptions {
   readonly emailSender: OtpEmailSender;
   readonly rateLimit?: AccountAuthRateLimitConfig;
   readonly databaseRole?: 'wepuu_account_auth_writer' | 'wepuu_account_auth_reader';
-  readonly otpSendProtection?: Readonly<{ key: Uint8Array; limits?: OtpSendLimits; enabled?: boolean }>;
+  readonly otpSendProtection?: Readonly<{ key: Uint8Array; limits?: OtpSendLimits; enabled?: boolean; testRecipient?: string }>;
   readonly otpSendQuota?: OtpSendQuota;
   readonly otpSendObserver?: (event: OtpSendEvent) => void;
 }
@@ -125,7 +125,8 @@ export interface AccountAuth {
   takeDeliveryOutcome(deliveryId: string): OtpDeliveryOutcome | undefined;
   signOut(headers: Headers): Promise<Response>;
   close(): Promise<void>;
-  otpBudgetRemaining?(): Promise<number>;
+  otpBudgetRemaining?(): Promise<number | undefined>;
+  readonly immediateTestResend?: boolean;
 }
 
 function protectedProviderAccount<T extends Record<string, unknown>>(account: T): T {
@@ -287,8 +288,9 @@ export function createAccountAuth(options: CreateAccountAuthOptions): AccountAut
   const secrets = validateSecrets(options.secrets);
   const limits = options.rateLimit ?? defaultRateLimit;
   const { pool, database } = databaseOptions(options);
+  const testRecipient = options.otpSendProtection?.testRecipient;
   const quota = options.otpSendQuota ?? (options.otpSendProtection === undefined ? undefined
-    : new PostgresOtpSendQuota(pool, options.otpSendProtection.key, options.otpSendProtection.limits));
+    : new PostgresOtpSendQuota(pool, options.otpSendProtection.key, options.otpSendProtection.limits, testRecipient));
   if (options.emailSender instanceof ResendOtpEmailSender && quota === undefined) {
     void pool.end();
     throw new Error('otp_send_protection_required');
@@ -324,6 +326,9 @@ export function createAccountAuth(options: CreateAccountAuthOptions): AccountAut
         let email: string;
         try { email = normalizeAccountEmail(body.data.email); }
         catch { throw new APIError('BAD_REQUEST', { message: 'otp_send_invalid' }); }
+        if (testRecipient !== undefined && email !== testRecipient) {
+          throw new APIError('FORBIDDEN', { message: 'otp_test_recipient_mismatch' });
+        }
         let reservation;
         try { reservation = await quota.reserve(email); }
         catch {
@@ -351,7 +356,8 @@ export function createAccountAuth(options: CreateAccountAuthOptions): AccountAut
       enabled: true,
       storage: 'database',
       customRules: {
-        '/email-otp/send-verification-otp': { window: limits.sendWindowSeconds, max: limits.sendMax },
+        '/email-otp/send-verification-otp': testRecipient === undefined
+          ? { window: limits.sendWindowSeconds, max: limits.sendMax } : false,
         '/sign-in/email-otp': { window: limits.verifyWindowSeconds, max: limits.verifyMax }
       }
     },
@@ -431,6 +437,7 @@ export function createAccountAuth(options: CreateAccountAuthOptions): AccountAut
     },
     signOut: (headers) => auth.api.signOut({ headers, asResponse: true }),
     close: () => pool.end(),
+    immediateTestResend: testRecipient !== undefined,
     ...(quota === undefined ? {} : { otpBudgetRemaining: () => quota.remaining() })
   };
 }
@@ -500,7 +507,12 @@ export async function accountAuthFromEnvironment(
     if (key.byteLength !== 32 || key.toString('base64url') !== value) throw new Error('otp_send_key_invalid');
     const enabled = environment['WEPUU_EMAIL_OTP_SEND_ENABLED'] ?? 'true';
     if (enabled !== 'true' && enabled !== 'false') throw new Error('otp_send_enabled_invalid');
-    otpSendProtection = { key, enabled: enabled === 'true', limits: validateOtpSendLimits({
+    const repeatLogin = environment['WEPUU_TEST_REPEAT_LOGIN'] === 'true';
+    if (repeatLogin && (environment['NODE_ENV'] !== 'test' || environment['WEPUU_DEPLOYMENT_MODE'] !== 'test'
+      || !environment['WEPUU_TEST_OTP_RECIPIENT'])) throw new Error('otp_repeat_login_test_only');
+    otpSendProtection = { key, enabled: enabled === 'true',
+      ...(repeatLogin ? { testRecipient: normalizeAccountEmail(environment['WEPUU_TEST_OTP_RECIPIENT'] ?? '') } : {}),
+      limits: validateOtpSendLimits({
       recipientHourlyMax: boundedInteger(environment, 'WEPUU_EMAIL_OTP_RECIPIENT_HOURLY_MAX', DEFAULT_OTP_SEND_LIMITS.recipientHourlyMax, 1, 20),
       recipientDailyMax: boundedInteger(environment, 'WEPUU_EMAIL_OTP_RECIPIENT_DAILY_MAX', DEFAULT_OTP_SEND_LIMITS.recipientDailyMax, 1, 100),
       globalDailyMax: boundedInteger(environment, 'WEPUU_EMAIL_OTP_GLOBAL_DAILY_MAX', DEFAULT_OTP_SEND_LIMITS.globalDailyMax, 1, 10_000)

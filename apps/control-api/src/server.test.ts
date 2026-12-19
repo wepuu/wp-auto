@@ -615,7 +615,7 @@ void test('hashed server-side session authenticates mutations and idempotency ke
 });
 
 void test('M1 test recipient blocks other addresses before binding or dispatch', async (t) => {
-  const accountAuth = new StaticAccountAuth();
+  const accountAuth = Object.assign(new StaticAccountAuth(), { immediateTestResend: true });
   const transactions = new MemoryLoginTransactions();
   const app = buildControlApi({
     identityProvider: new StaticIdentity(), store: new StaticStore(), audit: new MemoryAudit(),
@@ -640,6 +640,9 @@ void test('M1 test recipient blocks other addresses before binding or dispatch',
     assert.equal(accountAuth.lastRequest, undefined);
   }
   assert.equal((await submit('send', 'm1@example.test')).statusCode, 200);
+  const resend = await submit('resend', 'm1@example.test');
+  assert.equal(resend.statusCode, 200);
+  assert.match(resend.body, /data-retry-after="0"/u);
   assert.equal(transactions.boundEmail, 'm1@example.test');
 });
 

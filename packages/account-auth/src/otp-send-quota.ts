@@ -21,7 +21,7 @@ export interface OtpSendQuota {
   reserve(normalizedEmail: string): Promise<OtpQuotaReservation>;
   claim(id: string): Promise<boolean>;
   finish(id: string, outcome: OtpDeliveryOutcome): Promise<void>;
-  remaining(): Promise<number>;
+  remaining(): Promise<number | undefined>;
 }
 
 export function validateOtpSendLimits(limits: OtpSendLimits): OtpSendLimits {
@@ -38,13 +38,17 @@ export function validateOtpSendLimits(limits: OtpSendLimits): OtpSendLimits {
 export class PostgresOtpSendQuota implements OtpSendQuota {
   readonly #limits: OtpSendLimits;
   readonly #key: Buffer;
-  constructor(readonly pool: Pool, key: Uint8Array, limits = DEFAULT_OTP_SEND_LIMITS) {
+  constructor(readonly pool: Pool, key: Uint8Array, limits = DEFAULT_OTP_SEND_LIMITS,
+    private readonly testRecipient?: string) {
     if (key.byteLength !== 32) throw new Error('otp_send_key_invalid');
     this.#key = Buffer.from(key);
     this.#limits = validateOtpSendLimits(limits);
   }
 
   async reserve(normalizedEmail: string): Promise<OtpQuotaReservation> {
+    if (this.testRecipient !== undefined && normalizedEmail !== this.testRecipient) {
+      throw new Error('otp_test_recipient_mismatch');
+    }
     const recipient = createHmac('sha256', this.#key).update('wepuu:otp-send:v1\0').update(normalizedEmail).digest();
     const client = await this.pool.connect();
     try {
@@ -55,7 +59,8 @@ export class PostgresOtpSendQuota implements OtpSendQuota {
       const now = clock.rows[0]?.now;
       if (now === undefined) throw new Error('otp_send_clock_unavailable');
       await client.query("DELETE FROM auth.otp_send_reservations WHERE reserved_at <= $1::timestamptz - interval '48 hours'", [now]);
-      const rows = await client.query<{ reserved_at: Date; recipient: boolean }>(
+      // Keep reservations and single-use delivery claims even for repeated test logins.
+      const rows = this.testRecipient !== undefined ? { rows: [] } : await client.query<{ reserved_at: Date; recipient: boolean }>(
         `SELECT reserved_at, recipient_hmac = $1 AS recipient FROM auth.otp_send_reservations
          WHERE reserved_at > $2::timestamptz - interval '24 hours' ORDER BY reserved_at`, [recipient, now]);
       const day = rows.rows.filter((row) => row.recipient);
@@ -104,7 +109,7 @@ export class PostgresOtpSendQuota implements OtpSendQuota {
     if (result.rowCount !== 1) throw new Error('otp_send_outcome_not_saved');
   }
 
-  async remaining(): Promise<number> {
+  async remaining(): Promise<number | undefined> {
     const result = await this.pool.query<{ count: string; writable: boolean }>(
       `SELECT count(*)::text AS count,
        (has_table_privilege(current_user, 'auth.otp_send_reservations', 'SELECT')
@@ -114,6 +119,7 @@ export class PostgresOtpSendQuota implements OtpSendQuota {
        FROM auth.otp_send_reservations WHERE reserved_at > clock_timestamp() - interval '24 hours'`);
     const row = result.rows[0];
     if (row?.writable !== true) throw new Error('otp_send_storage_unavailable');
+    if (this.testRecipient !== undefined) return undefined;
     return Math.max(0, this.#limits.globalDailyMax - Number(row.count));
   }
 }

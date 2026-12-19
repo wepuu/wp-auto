@@ -581,7 +581,10 @@ const emailOtpScript = `(() => {
   const button = document.querySelector('[data-retry-after]');
   if (!(button instanceof HTMLButtonElement)) return;
   let remaining = Number(button.dataset.retryAfter || '0');
-  if (!Number.isFinite(remaining) || remaining <= 0) return;
+  if (!Number.isFinite(remaining) || remaining <= 0) {
+    button.textContent = 'Resend code';
+    return;
+  }
   button.disabled = true;
   const tick = () => {
     remaining -= 1;
@@ -1184,6 +1187,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
     }, deliveryId);
     const outcome = options.accountAuth.takeDeliveryOutcome(deliveryId);
     forwardAccountAuthHeaders(reply, response);
+    const resendDelay = options.accountAuth.immediateTestResend ? 0 : 60;
     const retryHeader = response.headers.get('x-retry-after') ?? response.headers.get('retry-after');
     const retryAfter = retryHeader === null ? 60 : Math.max(0, Number.parseInt(retryHeader, 10) || 60);
     if (response.status === 429) {
@@ -1196,12 +1200,14 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
     if (outcome === 'rejected') {
       return htmlHeaders(reply.status(503)).type('text/html; charset=utf-8').send(renderEmailVerification({
         csrfToken: form.csrf, transactionToken: form.transaction, email, delivery: 'rejected',
+        retryAfterSeconds: resendDelay,
         message: 'We could not send a code right now.'
       }));
     }
     if (response.status === 503 && outcome === undefined) {
       return htmlHeaders(reply.status(503)).type('text/html; charset=utf-8').send(renderEmailVerification({
         csrfToken: form.csrf, transactionToken: form.transaction, email, delivery: 'unknown',
+        retryAfterSeconds: resendDelay,
         message: 'Code sending is temporarily unavailable. You can still enter a valid code you already received.'
       }));
     }
@@ -1210,6 +1216,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
     return htmlHeaders(reply.status(delivery === 'unknown' ? 202 : 200)).type('text/html; charset=utf-8')
       .send(renderEmailVerification({
         csrfToken: form.csrf, transactionToken: form.transaction, email,
+        retryAfterSeconds: resendDelay,
         delivery: delivery === 'unknown' ? 'unknown' : 'accepted'
       }));
   };
@@ -1255,7 +1262,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
       return htmlHeaders(reply.status(response.status === 429 ? 429 : 400)).type('text/html; charset=utf-8')
         .send(renderEmailVerification({
           csrfToken: form.csrf, transactionToken: form.transaction, email, delivery: 'accepted',
-          ...(retryAfter === 0 ? {} : { retryAfterSeconds: retryAfter }),
+          retryAfterSeconds: options.accountAuth.immediateTestResend ? 0 : retryAfter || 60,
           message: response.status === 429
             ? 'Too many verification attempts. Please wait and try again.'
             : 'The code is invalid or expired. Request a new code if needed.'
