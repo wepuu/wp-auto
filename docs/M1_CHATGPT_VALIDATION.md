@@ -216,6 +216,12 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - 本地 Node 26.11.1、pnpm 11.19.0。类型检查、变动文件 ESLint 及授权服务单元测试 20 项通过。临时 Docker PostgreSQL 16.10 使用 001–013、015 和模拟邮件。[租户 HTTP 测试](../packages/database/test/tenant-provider-http.test.ts)三项通过，无跳过。覆盖未勾选、拒绝、跨租户拒绝、只读受众、轮换、标准撤销后返回 invalid_grant 和独立 Grant 保留。临时容器已停止。
 - 只处理授权元数据，WordPress 工具输入输出不经过控制面。本地结果不代表真实客户端会刷新。真实验证需分别记录首次签发、自然到期后的换发及撤销后的拒绝。
 
+### Renewal 真实签发与首次轮换
+
+- 在原镜像上仅为 M1 授权容器只读挂载 `73a7846` 的授权构建，核对容器内外 SHA-256 一致、客户端加载时间、健康状态和初始授权数 0。临时启用相同的 OIDC 入口和状态计数。无离线范围对照为 400，无凭据 UserInfo 对照为 401。
+- 管理员确认勾选离线访问并批准，首次健康检查成功。入口真实请求具有 openid、offline_access，未检测到 consent 提示。授权码和 Provider Grant 均保留两项身份范围，站点仅授权 mcp:read。一个授权码被消费，令牌端点返回 200 四次。新客户端的 Provider RefreshToken 累计 4 条，3 条已消费，1 条有效，首次签发后约 5 秒内有 3 次轮换。第 54 秒复核数量不变。单枚初始有效期为 2592000 秒。独立 refresh_families 表未新增记录，计数依据为 Provider 实际存储。
+- 首次签发和早期轮换通过。额外一次 UserInfo 401 的原因和客户端早期多次换发的动机未确认。原有两个客户端的只读授权保持有效。早期轮换不能证明自然到期后的免交互访问。
+
 ### 剩余验收
 
 - 真实 OTP 重新登录、站点配对、ChatGPT 只读授权和健康检查通过。当前配置免交互续期未通过，撤销传播和可信确认均为 `NOT_RUN`。仅限 M1 试验，不开放公开注册。
