@@ -14,6 +14,7 @@ import {
   interactionSubmissionHeaderRejection,
   normalizeAuthorizationResources,
   requireRenewalConsent,
+  loadOfflineProfile,
   oauthConsentBootstrapMatches,
   oauthResumeStageDiagnostic,
   providerGrantRevocationReason,
@@ -23,31 +24,58 @@ import {
 
 const resource = 'https://site.example.test/wp-json/wp-auto/mcp';
 
+const issuer = 'https://auth.example.test';
+const clientId = 'wpauto-chatgpt-read-demo';
+const client = { clientId, redirectUris: ['https://chatgpt.com/connector_platform_oauth_redirect'] };
+const config = { issuer, clientId, resources: [resource, 'https://second.test/wp-json/wp-auto/mcp'] };
+const env = { WEPUU_M1_OFFLINE_PROFILE: JSON.stringify(config) };
+
+test('M1 dedicated registration, issuer and exact resources must match the offline profile', () => {
+  assert.equal(loadOfflineProfile({}, issuer, []), undefined);
+  assert.throws(() => loadOfflineProfile({}, issuer, [client]));
+  assert.throws(() => loadOfflineProfile(env, issuer, []));
+  assert.throws(() => loadOfflineProfile(env, issuer + '/', [client]));
+  assert.throws(() => loadOfflineProfile(env, issuer, [{ clientId, redirectUris: [issuer] }]));
+  assert.throws(() => loadOfflineProfile({ WEPUU_M1_RENEWAL_ISSUER: issuer }, issuer, []));
+  assert.throws(() => loadOfflineProfile({ WEPUU_M1_OFFLINE_PROFILE: '{' }, issuer, [client]));
+  for (const bad of [resource, resource + '/', resource + '?q', resource + '#', 'https://*.test/wp-json/wp-auto/mcp',
+    resource.replace('https:', 'http:'), resource.replace('site.', 'user@site.'), resource.replace('site.', '-site.')]) {
+    assert.throws(() => loadOfflineProfile({
+      WEPUU_M1_OFFLINE_PROFILE: JSON.stringify({ ...config, resources: [resource, bad] })
+    }, issuer, [client]));
+  }
+});
+
 test('M1 renewal requires an explicit read-only request and never overrides a prompt', () => {
-  const params = new URLSearchParams({ client_id: 'm1-chatgpt-renewal', resource,
+  const profile = loadOfflineProfile(env, issuer, [client]);
+  const params = new URLSearchParams({ client_id: clientId, resource,
     scope: 'openid mcp:read offline_access', response_type: 'code' });
   assert.equal(requireRenewalConsent(params, undefined), false);
   for (const [key, value] of Object.entries({ resource: resource + '/', prompt: 'none', request: 'invalid',
     request_uri: 'invalid', scope: 'openid mcp:read offline_access mcp:seo.write', response_type: 'token' })) {
     const changed = new URLSearchParams(params);
     changed.set(key, value);
-    assert.equal(requireRenewalConsent(changed, resource), false);
+    assert.equal(requireRenewalConsent(changed, profile), false);
   }
   for (const key of ['resource', 'scope', 'client_id', 'response_type']) {
     const duplicate = new URLSearchParams(params);
     duplicate.append(key, 'other');
-    assert.equal(requireRenewalConsent(duplicate, resource), false);
+    assert.equal(requireRenewalConsent(duplicate, profile), false);
   }
   const other = new URLSearchParams(params);
   other.set('client_id', 'm1-chatgpt-oidc');
-  assert.equal(requireRenewalConsent(other, resource), true);
+  assert.equal(requireRenewalConsent(other, profile), true);
   assert.equal(other.has('prompt'), false);
   const missing = new URLSearchParams(params);
   missing.set('scope', 'openid mcp:read');
-  assert.equal(requireRenewalConsent(missing, resource), false);
-  assert.equal(requireRenewalConsent(params, resource), true);
+  assert.equal(requireRenewalConsent(missing, profile), false);
+  assert.equal(requireRenewalConsent(params, profile), true);
   assert.equal(params.get('prompt'), 'consent');
-  assert.equal(requireRenewalConsent(params, resource), true);
+  assert.equal(requireRenewalConsent(params, profile), true);
+  params.set('resource', 'https://second.test/wp-json/wp-auto/mcp');
+  assert.equal(requireRenewalConsent(params, profile), true);
+  params.set('resource', 'https://second.test.evil.test/wp-json/wp-auto/mcp');
+  assert.equal(requireRenewalConsent(params, profile), false);
 });
 
 test('provider request context identifies only an explicit consumed refresh replay', () => {

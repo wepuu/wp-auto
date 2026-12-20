@@ -8,7 +8,7 @@ WePuu Platform supplies browser authorization for MCP clients that connect direc
 
 ```mermaid
 flowchart LR
-    Client["Codex or WorkBuddy"] -->|"OAuth browser flow"| Control["WePuu OAuth control plane"]
+    Client["ChatGPT, Codex or WorkBuddy"] -->|"OAuth browser flow"| Control["WePuu OAuth control plane"]
     Client -->|"Bearer token and MCP calls"| WP["WordPress MCP resource server"]
     WP -->|"JWKS fetch and signed revocation events only"| Control
     WP --> Local["Local grant mapping and WordPress user"]
@@ -20,6 +20,14 @@ The control plane may know that a tenant paired an exact canonical MCP endpoint.
 ## Logical components
 
 ### Authorization service
+
+WPAuto adopts [explicit offline consent](ADR-M1-EXPLICIT-OFFLINE-CONSENT.md)
+for dedicated read-only ChatGPT clients. Execution is limited to M1. A paired
+site, an active platform Grant and an explicit opt-in are separate checks.
+The client must request offline access. The service can require a consent
+screen but cannot silently expand scope. Refresh rotation maintains one exact
+site audience. Publication requires separate per-action confirmation at the
+site. Neither a browser session nor an offline Grant authorizes publication.
 
 - Implements OAuth endpoints and metadata using a mature server component.
 - Owns authorization transactions, codes, client registrations, refresh-token families, token issuance, revocation, and JWKS publication.

@@ -16,7 +16,7 @@ import { p3dDatabaseUrl, p3dFixture } from './p3d-fixture.js';
 
 const issuer = 'https://auth.tenant-p3d.example.test';
 const otherClient = 'wepuu-p3d-secondary';
-const resources = ['https://a.tenant-p3d.example.test/wp-json/wp-auto/mcp', 'https://b.tenant-p3d.example.test/wp-json/wp-auto/mcp'];
+const fixtureResources = ['https://a.tenant-p3d.example.test/wp-json/wp-auto/mcp', 'https://b.tenant-p3d.example.test/wp-json/wp-auto/mcp'];
 const sites = ['site_P3D_TENANT_A', 'site_P3D_TENANT_B'];
 const grants = ['grant_P3D_TENANT_A', 'grant_P3D_TENANT_B'];
 
@@ -81,7 +81,9 @@ test('M1 explicit offline consent rejects unchecked approval and allows rotation
 
 async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal') {
   const clientId = mode === 'native' ? 'wepuu-e2e-lifecycle'
-    : mode === 'renewal' ? 'm1-chatgpt-renewal' : 'm1-simulated-web';
+    : mode === 'renewal' ? 'wpauto-chatgpt-read-demo' : 'm1-simulated-web';
+  const resources = mode === 'renewal'
+    ? ['https://author-one.test/wp-json/wp-auto/mcp', 'https://author-two.test/wp-json/wp-auto/mcp'] : fixtureResources;
   const callback = mode === 'native' ? 'http://127.0.0.1:49152/callback'
     : 'https://chatgpt.com/connector_platform_oauth_redirect';
   const { database, databaseUrl, pool, directory, cleanup } = await p3dFixture(t);
@@ -97,7 +99,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
   const secrets = [{ version: 1, value: randomBytes(48).toString('base64url') }];
   await writeFile(authSecretsFile, JSON.stringify({ secrets }), { mode: 0o600 });
   const environment = { WEPUU_DATABASE_URL: databaseUrl, WEPUU_CONTROL_PUBLIC_ORIGIN: issuer,
-    ...(mode === 'renewal' ? { WEPUU_M1_RENEWAL_ISSUER: issuer, WEPUU_M1_RENEWAL_RESOURCE: resources[0] } : {}),
+    ...(mode === 'renewal' ? { WEPUU_M1_OFFLINE_PROFILE: JSON.stringify({ issuer, clientId, resources }) } : {}),
     WEPUU_SIGNING_KEYRING_FILE: keyring, WEPUU_ACCOUNT_AUTH_SECRETS_FILE: authSecretsFile,
     WEPUU_OAUTH_ARTIFACT_KEYS_JSON: JSON.stringify([randomBytes(32).toString('base64url')]),
     WEPUU_RATE_LIMIT_HMAC_KEY: randomBytes(32).toString('base64url') };
@@ -326,8 +328,10 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     assert.equal((await pool.query("SELECT 1 FROM oauth.secret_artifacts WHERE model IN ('AuthorizationCode','RefreshToken')")).rowCount, 0);
     const first = await checkToken(0, await exchange(0, await code(0, scope, false)), true);
     assert.ok(first);
-    const refresh = (token: string) => endpoint.request('/token', new URLSearchParams({
-      client_id: clientId, grant_type: 'refresh_token', refresh_token: token, resource: resources[0] ?? ''
+    const independent = await checkToken(1, await exchange(1, await code(1, scope, false)), true);
+    assert.ok(independent);
+    const refresh = (token: string, site = 0) => endpoint.request('/token', new URLSearchParams({
+      client_id: clientId, grant_type: 'refresh_token', refresh_token: token, resource: resources[site] ?? ''
     }));
     const rotated = await checkToken(0, await refresh(first), true);
     assert.ok(rotated && rotated !== first);
@@ -338,6 +342,12 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     assert.equal(denied.status, 400);
     assert.equal((await denied.json() as { error?: string }).error, 'invalid_grant');
     assert.equal((await pool.query("SELECT 1 FROM platform.grants WHERE id=$1 AND status='active'", [grants[1]])).rowCount, 1);
+    const otherRotated = await checkToken(1, await refresh(independent, 1), true);
+    assert.ok(otherRotated && otherRotated !== independent);
+    const wrongAudience = await refresh(otherRotated, 0);
+    assert.equal(wrongAudience.status, 400, 'cross_domain_refresh_rejected');
+    const rejected = await wrongAudience.json() as Record<string, unknown>;
+    assert.ok(!('access_token' in rejected) && !('refresh_token' in rejected));
     return;
   }
   if (mode === 'web') {

@@ -239,6 +239,12 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - Renewal 端到端访问被阻止为 `PASS`。两次签名撤销通知均已送达。因访问未到达站点，WordPress 对未到期旧访问令牌的直接拒绝为 `NOT_CONFIRMED`。未提取或重放任何真实令牌。本次不证明跨站传播、长期稳定性或原客户端可以自动续期。
 - 停用一次性 OAuth 客户端并保留已撤销记录，核实其有效凭据为 0。两项原有客户端和只读 Grant 均为 active。恢复原授权容器，构建哈希与试验前一致，Nginx 配置逐字节一致。归档无内容计数，移除四个临时部署文件。就绪和 OIDC 发现返回 200，临时 UserInfo 与撤销路径恢复 404。站点发现地址返回 301，同站附加尾斜杠后返回 200。未删除 ChatGPT 工作区的插件条目。
 
+### 显式离线授权架构与独立域名隔离
+
+- 将一次性配置改成[专用只读客户端配置](ADR-M1-EXPLICIT-OFFLINE-CONSENT.md)。严格核对签发者、唯一登记回调、独立站点资源列表和请求范围。未改数据库、连接器及旧客户端授权。类型检查、变动文件 ESLint、授权与确认模拟 24 项、独立 PostgreSQL 16.10 HTTP 测试 3 项通过，均未跳过。
+- 本地两个保留域名 author-one.test 和 author-two.test，共用一个预注册 ChatGPT 测试客户端，分别绑定独立租户和站点。真实 HTTP 换码、校验 JWT 受众、刷新和撤销通过。撤销 A 后 B 的刷新仍可轮换。用 B 刷新凭据请求 A 时，返回 400 且未签发令牌。此项只覆盖本地授权服务，不含公网 WordPress、同一账号双站操作或目录分发。
+- [官方插件模板文档](https://developers.openai.com/plugins/build/plugins#package-plugin-templates)限定合作资格，支持一个远程 MCP 声明和多个 HTTPS 模板。[目录提交文档](https://developers.openai.com/plugins/deploy/submission)另有域名验证流程。未获资格证据，不能将自定义插件或本地双域名结果视为个人用户目录通过。
+
 ### 剩余验收
 
 - 真实 OTP 重新登录、站点配对、ChatGPT 只读授权和健康检查通过。仅 Renewal 配置验证了免交互续期、刷新撤销及签名事件送达，早先两种配置的结果不变。可信确认仍为 `NOT_RUN`。仅限 M1 试验，不开放公开注册。
