@@ -245,8 +245,19 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - 本地两个保留域名 author-one.test 和 author-two.test，共用一个预注册 ChatGPT 测试客户端，分别绑定独立租户和站点。真实 HTTP 换码、校验 JWT 受众、刷新和撤销通过。撤销 A 后 B 的刷新仍可轮换。用 B 刷新凭据请求 A 时，返回 400 且未签发令牌。此项只覆盖本地授权服务，不含公网 WordPress、同一账号双站操作或目录分发。
 - [官方插件模板文档](https://developers.openai.com/plugins/build/plugins#package-plugin-templates)限定合作资格，支持一个远程 MCP 声明和多个 HTTPS 模板。[目录提交文档](https://developers.openai.com/plugins/deploy/submission)另有域名验证流程。未获资格证据，不能将自定义插件或本地双域名结果视为个人用户目录通过。
 
+### 真实 ChatGPT 卡片与发布信任边界
+
+- M1 独立演示版本 `b0211a7`。使用独立只读容器和内部网络，仅提供固定虚构卡片和选择回执，没有账号、站点权限、WordPress 访问或发布能力。无站点工具流量进入授权服务。首次部署时递归上传只创建了目录，逐文件上传核对哈希通过。首次进程因 Node 网络监听权限不足退出，改为只在内部网络监听，不映射宿主机端口。
+- [演示 HTTP 测试](../scripts/m1-preview.test.mjs)两项通过，覆盖过期、重复、目标和版本替换、伪造确认、错误来源与路由。真实 Business 私有插件在首次连接后显示卡片。管理员报告取消与确认各有正确回执，容器只计数，预览 2、取消 1、确认 1、资源读取 3。随后移除临时路径、容器、文件和专用网络，复核演示路径 404、授权就绪和第二站 200。
+- 界面与回执为 `PASS`。站点可独立验证的发布同意为 `NOT_CONFIRMED`。本地测试直接调用相同回调也能记录演示选择，故回执始终标记身份未核验、未授权且未发布。依据 [MCP 服务端指南](https://developers.openai.com/plugins/build/mcp-server)和[工具可见性说明](https://developers.openai.com/plugins/reference)，app 可见性、隐藏元数据和注解不能单独充当用户授权。M3 仍禁止真实发布。
+
+### 第二站 HTTPS 与隔离部署
+
+- 新域名与首站共享注册主域，形成两个不同主机名和 HTTPS 来源。初始公网 526，原证书不覆盖新域名。第一次 Certbot 新订单返回 accountDoesNotExist，获准的第二次尝试在验证阶段返回 404。宝塔独立订单首次 CLI 超时，仅继续已有订单，验证和签发完成后首次下载未成功，回读 CA 状态 valid 后取回原订单证书。未修改原站证书或 DNS。第二站证书有效期到 2027-03-20 UTC，续签未验证。
+- 独立容器、网络、数据库、凭据、数据卷和回环端口，连接器以只读方式挂载。第一次 CLI 检查消费了脚本输入，回读确认没有数据表，隔离输入后完成初始化。注册关闭，资源地址精确匹配。源站与公网首页 200，设置页未登录 302，管理插件及编辑入口 404，空配对证明 401。
+
 ### 剩余验收
 
-- 真实 OTP 重新登录、站点配对、ChatGPT 只读授权和健康检查通过。仅 Renewal 配置验证了免交互续期、刷新撤销及签名事件送达，早先两种配置的结果不变。可信确认仍为 `NOT_RUN`。仅限 M1 试验，不开放公开注册。
+- 真实 OTP 重新登录、站点配对、ChatGPT 只读授权和健康检查通过。Renewal 试验证实免交互续期、刷新撤销及签名事件送达。真实确认界面通过，站点可验证的用户确认仍为 `NOT_CONFIRMED`。仅限 M1 试验，不开放公开注册。
 - 个人用户目录资格及独立域名支持仍为 `NOT_CONFIRMED`。本地发现地址的 301 风险仍待真实客户端验证。源站证书有效期至 2027-03-19 UTC，自动续期尚未验证。
 - Hosted CI 和生产操作为 `NOT_RUN`。保持 `P3_FULL_ACCEPTANCE_PASS=False`、`READY_FOR_CONTROLLED_USE=False`、`NOT_READY_FOR_PUBLIC_REGISTRATION=True`。
