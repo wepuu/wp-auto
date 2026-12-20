@@ -197,6 +197,13 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - 发现文档包含两个身份范围及刷新授权类型。发现的 UserInfo 地址在入口返回 404，内部无凭据请求返回 401。仅为 M1 试验临时允许无查询参数的 GET，去除 Cookie 和请求体，交由授权服务验证 Bearer。外部无凭据检查返回 401，就绪检查返回 200。
 - 入口只统计状态和三个布尔标记，按顺序表示 `openid`、`offline_access`、`prompt=consent`。无客户端对照请求返回 400，三个标记均为 1。此请求与无凭据 UserInfo 检查均排除在真实客户端计数之外。
 
+### OIDC 首次真实授权
+
+- 管理员核实新表单使用相同精确回调。M1 独立登记公共客户端，重启测试授权服务后核对加载时间、就绪状态和初始授权数 0。原插件的读取授权仍有效。
+- 创建后首次检查只有两次未认证站点请求。新对话首次授权后，管理员报告健康检查成功。新客户端只有一个活动的只读站点授权。入口记录一次授权跳转，三个标记依次为 1、1、0。换码成功一次，授权码和 Provider Grant 均保留了 `openid`，均未保留 `offline_access`，刷新令牌数量为 0。
+- 本轮组合设置使离线范围到达入口，无法单独归因于某个表单字段。锁定的 oidc-provider 9.12.2 在 `lib/actions/authorization/scopes.js` 对缺少 `prompt=consent` 的这类请求移除离线范围。默认签发策略要求该范围，符合已有[HTTP 对照测试](../packages/database/test/tenant-provider-http.test.ts)。未改变默认策略。
+- 排除对照后 UserInfo 另有一次 401。库拒绝带资源受众的令牌用于 UserInfo，计数无法证明本次 401 的具体原因。未放宽受众校验。不能以健康检查成功证明身份信息读取或持续授权成功。
+
 ### 剩余验收
 
 - 真实 OTP 重新登录、站点配对、ChatGPT 只读授权和健康检查通过。当前配置免交互续期未通过，撤销传播和可信确认均为 `NOT_RUN`。仅限 M1 试验，不开放公开注册。
