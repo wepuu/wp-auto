@@ -189,6 +189,34 @@ export function normalizeAuthorizationResources(authorizationUrl: URL): boolean 
   return true;
 }
 
+const renewalClient = 'm1-chatgpt-renewal';
+
+function renewalResource(environment: NodeJS.ProcessEnv, issuer: string): string | undefined {
+  const expected = environment['WEPUU_M1_RENEWAL_ISSUER'];
+  const resource = environment['WEPUU_M1_RENEWAL_RESOURCE'];
+  if (expected === undefined && resource === undefined) return undefined;
+  if (!expected || expected !== issuer || !resource
+    || !/^https:\/\/[a-z0-9.-]+\/wp-json\/wp-auto\/mcp$/u.test(resource)
+    || new URL(resource).href !== resource) throw new Error('invalid_m1_renewal_config');
+  return resource;
+}
+
+function renewalScopes(value: unknown): boolean {
+  return typeof value === 'string'
+    && [...new Set(value.split(' ').filter(Boolean))].sort().join(' ') === 'mcp:read offline_access openid';
+}
+
+// Request a real Provider interaction. Never add scopes or override a prompt preference.
+export function requireRenewalConsent(params: URLSearchParams, resource: string | undefined): boolean {
+  if (!params.getAll('client_id').includes(renewalClient)) return true;
+  if (!resource || ['client_id', 'response_type', 'resource', 'scope'].some((key) => params.getAll(key).length !== 1)
+    || params.get('response_type') !== 'code' || params.get('resource') !== resource
+    || !renewalScopes(params.get('scope')) || params.has('request') || params.has('request_uri')) return false;
+  if (params.has('prompt')) return params.getAll('prompt').length === 1 && params.get('prompt') === 'consent';
+  params.set('prompt', 'consent');
+  return true;
+}
+
 function signCsrf(payload: z.infer<typeof CsrfPayloadSchema>, key: string): string {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const signature = createHmac('sha256', key).update(encoded, 'utf8').digest('base64url');
@@ -443,6 +471,7 @@ export async function startAuthorizationService(
   environment: NodeJS.ProcessEnv = process.env
 ): Promise<RunningAuthorizationService> {
   const config = ServiceConfigSchema.parse(configInput);
+  const renewalSite = renewalResource(environment, config.issuer);
   const deployment = loadPublicDeploymentConfig(environment, new URL(config.issuer).origin);
   const database = new Database({ connectionString: config.databaseUrl, applicationName: 'wepuu-authorization-service' });
   let accountAuth: Awaited<ReturnType<typeof accountAuthFromEnvironment>> | undefined;
@@ -645,6 +674,12 @@ export async function startAuthorizationService(
         const resource = interactionResource(params);
         const scopes = interactionScopes(params);
         const interactionCsp = consentInteractionCsp(params['redirect_uri']);
+        const renewal = clientId === renewalClient;
+        if (renewal && (!renewalSite || resource !== renewalSite || !renewalScopes(params['scope'])
+          || params['prompt'] !== 'consent' || details.session?.accountId !== session.accountId)) {
+          writeInteractionError(response);
+          return;
+        }
         if (clientId === undefined || resource === undefined || scopes === undefined
           || interactionCsp === undefined) {
           writeInteractionError(response);
@@ -721,6 +756,9 @@ export async function startAuthorizationService(
           }, config.cookieKeys[0] ?? '');
           const displayResource = escapeHtml(new URL(resource).hostname);
           const scopeItems = scopes.map((scope) => `<li>${escapeHtml(scope)}</li>`).join('');
+          const offlineChoice = renewal
+            ? `<label><input type="checkbox" name="offline_consent" value="yes"> Allow WP-Auto M1 Renewal to keep reading ${displayResource} while I am signed out. Access can renew for up to 90 days, expires after 30 days of inactivity, and can be revoked in the workspace.</label>`
+            : '';
           response.writeHead(200, {
             'content-type': 'text/html; charset=utf-8',
             'cache-control': 'no-store',
@@ -735,7 +773,7 @@ export async function startAuthorizationService(
             title: `${deployment.productName} authorization`,
             heading: 'Authorize direct MCP access.',
             message: `The client will connect directly to ${displayResource}. WePuu will not receive its tool inputs or results.`,
-            content: `<h2>Approved ceiling</h2><ul class="scope-list">${scopeItems}</ul><form method="post" data-wepuu-consent><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><div class="actions"><button name="decision" value="approve" type="submit">Approve access</button><button class="danger" name="decision" value="deny" type="submit">Deny</button></div><p data-wepuu-submit-status role="status" hidden>Authorizing…</p></form><script>${CONSENT_SUBMISSION_SCRIPT}</script>`
+            content: `<h2>Approved ceiling</h2><ul class="scope-list">${scopeItems}</ul><form method="post" data-wepuu-consent><input type="hidden" name="csrf" value="${escapeHtml(csrf)}">${offlineChoice}<div class="actions"><button name="decision" value="approve" type="submit">Approve access</button><button class="danger" name="decision" value="deny" type="submit">Deny</button></div><p data-wepuu-submit-status role="status" hidden>Authorizing…</p></form><script>${CONSENT_SUBMISSION_SCRIPT}</script>`
           }));
           return;
         }
@@ -750,7 +788,8 @@ export async function startAuthorizationService(
           writeInteractionError(response, 400, 'csrf_binding_mismatch');
           return;
         }
-        if (form.get('decision') !== 'approve') {
+        if (form.get('decision') !== 'approve' || (renewal && (form.getAll('offline_consent').length !== 1
+          || form.get('offline_consent') !== 'yes' || form.getAll('decision').some((d) => d !== 'approve')))) {
           diagnosticStage = 'interaction_finish';
           await provider.interactionFinished(request, response, {
             error: 'access_denied', error_description: 'The resource owner denied the request.'
@@ -790,7 +829,8 @@ export async function startAuthorizationService(
       }
       if (request.method === 'GET' && path === '/auth') {
         const authorizationUrl = new URL(request.url ?? '/', config.issuer);
-        if (!normalizeAuthorizationResources(authorizationUrl)) {
+        if (!normalizeAuthorizationResources(authorizationUrl)
+          || !requireRenewalConsent(authorizationUrl.searchParams, renewalSite)) {
           writeInteractionError(response);
           return;
         }

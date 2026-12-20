@@ -13,6 +13,7 @@ import {
   interactionResource,
   interactionSubmissionHeaderRejection,
   normalizeAuthorizationResources,
+  requireRenewalConsent,
   oauthConsentBootstrapMatches,
   oauthResumeStageDiagnostic,
   providerGrantRevocationReason,
@@ -21,6 +22,33 @@ import {
 } from './server.js';
 
 const resource = 'https://site.example.test/wp-json/wp-auto/mcp';
+
+test('M1 renewal requires an explicit read-only request and never overrides a prompt', () => {
+  const params = new URLSearchParams({ client_id: 'm1-chatgpt-renewal', resource,
+    scope: 'openid mcp:read offline_access', response_type: 'code' });
+  assert.equal(requireRenewalConsent(params, undefined), false);
+  for (const [key, value] of Object.entries({ resource: resource + '/', prompt: 'none', request: 'invalid',
+    request_uri: 'invalid', scope: 'openid mcp:read offline_access mcp:seo.write', response_type: 'token' })) {
+    const changed = new URLSearchParams(params);
+    changed.set(key, value);
+    assert.equal(requireRenewalConsent(changed, resource), false);
+  }
+  for (const key of ['resource', 'scope', 'client_id', 'response_type']) {
+    const duplicate = new URLSearchParams(params);
+    duplicate.append(key, 'other');
+    assert.equal(requireRenewalConsent(duplicate, resource), false);
+  }
+  const other = new URLSearchParams(params);
+  other.set('client_id', 'm1-chatgpt-oidc');
+  assert.equal(requireRenewalConsent(other, resource), true);
+  assert.equal(other.has('prompt'), false);
+  const missing = new URLSearchParams(params);
+  missing.set('scope', 'openid mcp:read');
+  assert.equal(requireRenewalConsent(missing, resource), false);
+  assert.equal(requireRenewalConsent(params, resource), true);
+  assert.equal(params.get('prompt'), 'consent');
+  assert.equal(requireRenewalConsent(params, resource), true);
+});
 
 test('provider request context identifies only an explicit consumed refresh replay', () => {
   assert.equal(providerGrantRevocationReason({

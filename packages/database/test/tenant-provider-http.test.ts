@@ -76,8 +76,12 @@ test('P3-D real Control/Authorization HTTP and Provider reject cross-account Ten
 test('M1 simulated ChatGPT HTTPS client keeps tenant bindings on exchange, refresh and revocation',
   options, (t) => exerciseClient(t, 'web'));
 
-async function exerciseClient(t: TestContext, mode: 'native' | 'web') {
-  const clientId = mode === 'native' ? 'wepuu-e2e-lifecycle' : 'm1-simulated-web';
+test('M1 explicit offline consent rejects unchecked approval and allows rotation only for the bound reader',
+  options, (t) => exerciseClient(t, 'renewal'));
+
+async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal') {
+  const clientId = mode === 'native' ? 'wepuu-e2e-lifecycle'
+    : mode === 'renewal' ? 'm1-chatgpt-renewal' : 'm1-simulated-web';
   const callback = mode === 'native' ? 'http://127.0.0.1:49152/callback'
     : 'https://chatgpt.com/connector_platform_oauth_redirect';
   const { database, databaseUrl, pool, directory, cleanup } = await p3dFixture(t);
@@ -93,6 +97,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web') {
   const secrets = [{ version: 1, value: randomBytes(48).toString('base64url') }];
   await writeFile(authSecretsFile, JSON.stringify({ secrets }), { mode: 0o600 });
   const environment = { WEPUU_DATABASE_URL: databaseUrl, WEPUU_CONTROL_PUBLIC_ORIGIN: issuer,
+    ...(mode === 'renewal' ? { WEPUU_M1_RENEWAL_ISSUER: issuer, WEPUU_M1_RENEWAL_RESOURCE: resources[0] } : {}),
     WEPUU_SIGNING_KEYRING_FILE: keyring, WEPUU_ACCOUNT_AUTH_SECRETS_FILE: authSecretsFile,
     WEPUU_OAUTH_ARTIFACT_KEYS_JSON: JSON.stringify([randomBytes(32).toString('base64url')]),
     WEPUU_RATE_LIMIT_HMAC_KEY: randomBytes(32).toString('base64url') };
@@ -248,8 +253,11 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web') {
     const request = await interaction(actor, actor, clientId, scope, explicitConsent);
     assert.equal(request.bootstrap, undefined, 'own_grant_resolved');
     const page = await jar.request(request.path);
-    const csrf = /name="csrf" value="([^"]+)"/u.exec(await page.text())?.[1]; assert.ok(csrf);
-    let response = await jar.request(request.path, new URLSearchParams({ csrf, decision: 'approve' }));
+    const html = await page.text();
+    const csrf = /name="csrf" value="([^"]+)"/u.exec(html)?.[1]; assert.ok(csrf);
+    assert.equal(html.includes('name="offline_consent"'), mode === 'renewal');
+    let response = await jar.request(request.path, new URLSearchParams({ csrf, decision: 'approve',
+      ...(mode === 'renewal' ? { offline_consent: 'yes' } : {}) }));
     for (let i = 0; i < 8; i++) {
       assert.equal(response.status < 500, true, 'consent_no_server_error');
       const location = response.headers.get('location'); assert.ok(location);
@@ -268,7 +276,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web') {
   // Web token requests are server-to-server, without the account's browser cookie.
   const endpoint = new Browser(`http://127.0.0.1:${port}`);
   const exchange = (actor: number, request: { code: string; verifier: string }, resourceIndex = actor, selectedClient = clientId) => {
-    const jar = mode === 'web' ? endpoint : browsers[actor]; assert.ok(jar);
+    const jar = mode === 'native' ? browsers[actor] : endpoint; assert.ok(jar);
     return jar.request('/token', new URLSearchParams({ grant_type: 'authorization_code', client_id: selectedClient,
       code: request.code, code_verifier: request.verifier, redirect_uri: callback, resource: resources[resourceIndex] ?? '' }));
   };
@@ -289,6 +297,48 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web') {
   }
   async function ownToken(i: number) {
     await checkToken(i, await exchange(i, await code(i)), false);
+  }
+  if (mode === 'renewal') {
+    const scope = 'mcp:read openid offline_access';
+    const foreign = await interaction(1, 0, clientId, scope, false);
+    assert.ok(foreign.bootstrap);
+    assert.equal((await controlRequest(1, '/v1/oauth/consent/start', { request: foreign.bootstrap })).status, 400);
+    const jar = browsers[0]; assert.ok(jar);
+    for (const decision of ['approve', 'deny']) {
+      const request = await interaction(0, 0, clientId, scope, false);
+      const html = await (await jar.request(request.path)).text();
+      assert.ok(html.includes('name="offline_consent" value="yes">'));
+      const csrf = /name="csrf" value="([^"]+)"/u.exec(html)?.[1]; assert.ok(csrf);
+      const form = new URLSearchParams({ csrf, decision });
+      if (decision === 'deny') form.set('offline_consent', 'yes');
+      let response: Response = await jar.request(request.path, form);
+      for (let i = 0; i < 8; i++) {
+        const target: URL = new URL(response.headers.get('location') ?? '', issuer);
+        if (target.origin === new URL(callback).origin) {
+          assert.equal(target.searchParams.get('error'), 'access_denied');
+          assert.equal(target.searchParams.has('code'), false);
+          break;
+        }
+        assert.ok(i < 7);
+        response = await jar.request(target.href);
+      }
+    }
+    assert.equal((await pool.query("SELECT 1 FROM oauth.secret_artifacts WHERE model IN ('AuthorizationCode','RefreshToken')")).rowCount, 0);
+    const first = await checkToken(0, await exchange(0, await code(0, scope, false)), true);
+    assert.ok(first);
+    const refresh = (token: string) => endpoint.request('/token', new URLSearchParams({
+      client_id: clientId, grant_type: 'refresh_token', refresh_token: token, resource: resources[0] ?? ''
+    }));
+    const rotated = await checkToken(0, await refresh(first), true);
+    assert.ok(rotated && rotated !== first);
+    assert.equal((await endpoint.request('/token/revocation', new URLSearchParams({
+      client_id: clientId, token: rotated, token_type_hint: 'refresh_token'
+    }))).status, 200);
+    const denied = await refresh(rotated);
+    assert.equal(denied.status, 400);
+    assert.equal((await denied.json() as { error?: string }).error, 'invalid_grant');
+    assert.equal((await pool.query("SELECT 1 FROM platform.grants WHERE id=$1 AND status='active'", [grants[1]])).rowCount, 1);
+    return;
   }
   if (mode === 'web') {
     // A first-time approval page alone does not preserve offline_access without prompt=consent.
