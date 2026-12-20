@@ -191,6 +191,12 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 
 - 管理员确认 ChatGPT 网页端首先显示连接已过期，点击重新连接后健康检查通过。结合新增换码，手动重连为 `PASS`，免交互续期为 `FAIL`，刷新轮换为 `NOT_RUN`。已恢复 M1 临时诊断前的配置，就绪检查返回 200。
 
+### M1 单独验证 OIDC
+
+- 保留既有插件和授权。独立表单只选站点权限 `mcp:read`，开启 OIDC，基础范围分别填写 `openid` 和 `offline_access`。禁止添加写权限。先核对请求参数，再核对授权码保留的范围和实际刷新令牌签发数量。
+- 发现文档包含两个身份范围及刷新授权类型。发现的 UserInfo 地址在入口返回 404，内部无凭据请求返回 401。仅为 M1 试验临时允许无查询参数的 GET，去除 Cookie 和请求体，交由授权服务验证 Bearer。外部无凭据检查返回 401，就绪检查返回 200。
+- 入口只统计状态和三个布尔标记，按顺序表示 `openid`、`offline_access`、`prompt=consent`。无客户端对照请求返回 400，三个标记均为 1。此请求与无凭据 UserInfo 检查均排除在真实客户端计数之外。
+
 ### 剩余验收
 
 - 真实 OTP 重新登录、站点配对、ChatGPT 只读授权和健康检查通过。当前配置免交互续期未通过，撤销传播和可信确认均为 `NOT_RUN`。仅限 M1 试验，不开放公开注册。
