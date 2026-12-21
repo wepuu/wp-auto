@@ -34,12 +34,11 @@ a new Grant after explicit consent.
 In a separate M1 read-only test, Site 2 accepted an access token before
 revocation and rejected the same unexpired token after signed delivery.
 Both existing Plus connections passed their health checks afterward.
-The Plus confirmation demo blocked cancellation follow-ups, changed sites,
-changed revisions and duplicate submissions. Site-verifiable user approval
-remains unconfirmed. Real publishing stays disabled.
-The synthetic preview received both cancel and confirm actions. Directory
-eligibility, unrelated public domains and site-verifiable user approval remain
-open. Keep M3 publishing disabled.
+The isolated WordPress-owned form embedded in Plus independently verified one
+synthetic confirmation and blocked cancellation and a changed schedule.
+The server-side checks also rejected a changed site, revision and duplicate
+submission. Real publishing and directory iframe review remain pending.
+Directory eligibility and unrelated public domains remain open.
 
 | Milestone | Outcome required to pass |
 | --- | --- |
