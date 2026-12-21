@@ -22,8 +22,11 @@ Follow the [M1 plan](M1_CHATGPT_IMPLEMENTATION_PLAN.md) and [validation record](
 M1 has verified live read-only renewal after more than six hours and signed
 revocation delivery in an isolated trial. The [explicit offline consent
 profile](ADR-M1-EXPLICIT-OFFLINE-CONSENT.md) is adopted for M1 testing.
-Local two-domain isolation passed. Directory eligibility and site-verifiable
-in-chat approval remain open. Keep M3 publishing disabled.
+Local two-domain isolation passed. Two private ChatGPT plugins using one
+OAuth client reached separate paired WordPress hosts under one parent domain.
+The synthetic preview received both cancel and confirm actions. Directory
+eligibility, unrelated public domains and site-verifiable user approval remain
+open. Keep M3 publishing disabled.
 
 | Milestone | Outcome required to pass |
 | --- | --- |
