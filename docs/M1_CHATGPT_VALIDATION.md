@@ -325,6 +325,11 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - 本地首次 Docker 启动因默认地址池用尽停止。选用独立网段并改用 WordPress 核心接口初始化测试用户后通过。临时容器、网络及卷已清理。
 - [ChatGPT UI 参考](https://developers.openai.com/plugins/reference)描述 iframe 的同注册域和资源 CSP 配置。此设计的信任来自站点页面对 WordPress 用户的核验及本地状态绑定。浏览器真实嵌入和表单流程需单独实测。
 
+### WordPress 自有确认页 · M1 公网 HTTP 对照
+
+- 采用已核对摘要的 `62ef824` 演示文件，创建独立 WordPress/MariaDB 容器、账号和数据卷。虚构草稿由测试用户持有，核对可编辑该草稿且无发布能力。临时入口仅转发专用 MCP 和确认表单，屏蔽 Cookie 及其他未经允许的请求头。普通入口不可达。仅暴露一个预览工具。
+- M1 公网 HTTP 用例通过。WordPress 拒绝空或错误来源、错误口令、换站、版本变化、改期和重复提交。有效确认和取消各记录一次。复核数据库中虚构文章仍为 draft。Plus 嵌入前，五类终态各有一条记录。该阶段只证实真实 WordPress 服务端和 HTTPS 路由行为。
+
 ### 剩余验收
 
 - 真实 OTP 重新登录、站点配对、ChatGPT 只读授权和健康检查通过。Renewal 试验证实免交互续期、刷新撤销及签名事件送达。真实确认界面通过，站点可验证的用户确认仍为 `NOT_CONFIRMED`。仅限 M1 试验，不开放公开注册。
