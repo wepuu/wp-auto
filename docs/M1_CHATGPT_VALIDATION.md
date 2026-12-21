@@ -315,6 +315,8 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - 扩展独立确认演示，不加载 WordPress、真实身份或写入凭据。预览固定虚构站点、文章、版本、动作、当地发布时间和时区。服务端在预览后按预设场景改变当前站点、版本或日期时间，旧确认均被拒绝。取消和拒绝结束该预览，重复提交无法改变结果。
 - `node --test scripts/m1-preview.test.mjs scripts/m1-confirmation.test.mjs` 共 6 项通过。涵盖取消、换站、版本变化、改期、过期、重复提交和模型提供的确认字段。HTTP 对照也能获得未核验回执，表明调用私有 UI 工具只说明收到请求。演示没有发布函数，所有回执都标记用户未核验、无发布权限及未发布。未把测试回执当成 WordPress 身份证明。
 - [官方 MCP 服务端指南](https://developers.openai.com/plugins/build/mcp-server)说明注解用于宿主安全行为，服务端仍须检查授权和确认。[官方工具描述符](https://developers.openai.com/plugins/reference)及[组件桥接](https://developers.openai.com/plugins/build/chatgpt-ui)描述工具可见性和 UI 调用，未找到可由 WordPress 验证并绑定具体动作的用户确认凭据。M3 真实发布仍禁用。
+- M1 部署 `cb40759` 后，Plus 私有插件实际打开四张预览，分别收到取消、换站拒绝、版本拒绝和重复阻止。服务端固定阶段计数与用户界面结果一致。重复场景第一次为未核验确认，第二次为已结束。四项 UI 反例均通过。改期的独立 HTTPS 对照在演示工具调用前失败，原因未确认。改期拒绝仅有本地测试证据。
+- 真实卡片使用隔离容器及临时路径。演示确认只到达该容器，WordPress 未参与本次确认核验，站点独立核验仍为 `NOT_CONFIRMED`。移除路径、容器、网络和临时文件后，演示入口返回 404，两个站点及授权就绪均为 200，两条现有 Plus 只读授权仍有效。
 
 ### 剩余验收
 
