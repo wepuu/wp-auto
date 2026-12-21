@@ -4,15 +4,25 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
-const uri = 'ui://wpauto/preview-v1.html';
+const uri = 'ui://wpauto/preview-v2.html';
 const resource = { uri, name: 'Synthetic preview', mimeType: 'text/html;profile=mcp-app' };
 const html = readFileSync(new URL('./preview.html', import.meta.url), 'utf8');
 const preview = Object.freeze({ site: 'author-one.test', article: 42, revision: 3, action: 'schedule',
   time: '2027-01-05T09:00:00+08:00', zone: 'Asia/Shanghai', published: false });
+const scenarios = new Map([
+  ['baseline', {}], ['site_change', { site: 'author-two.test' }], ['revision_change', { revision: 4 }],
+  ['schedule_change', { time: '2027-01-05T10:00:00+08:00' }], ['repeat', {}]
+]);
+function receipt(choice, outcome) {
+  return { ...result('演示结束，未发布。'), structuredContent: {
+    choice, outcome, userVerified: false, publishAuthorized: false, published: false
+  } };
+}
 const tools = [
   { name: 'm1_preview', description: 'Show a fixed, fictional scheduling preview for the user. No publishing.',
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    inputSchema: { type: 'object', properties: { scenario: { type: 'string', enum: [...scenarios.keys()] } },
+      additionalProperties: false },
     _meta: { ui: { resourceUri: uri }, 'openai/outputTemplate': uri } },
   { name: 'm1_record_choice', description: 'Record a temporary demo choice from the preview. No site access.',
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -39,22 +49,37 @@ export function fixture(now = Date.now, count = () => {}) {
       return { contents: [{ ...resource, text: html, _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } } }] };
     }
     if (method !== 'tools/call') return undefined;
-    for (const [ref, expiry] of pending) if (expiry <= now()) pending.delete(ref);
+    const at = now();
+    for (const [ref, entry] of pending) if (entry.expiry <= at) pending.delete(ref);
     if (args && typeof args === 'object' && !Array.isArray(args)) {
-      if (params.name === 'm1_preview' && Object.keys(args).length === 0 && pending.size < 128) {
+      const scenario = Object.hasOwn(args, 'scenario') ? args.scenario : 'baseline';
+      if (params.name === 'm1_preview' && Object.keys(args).every(key => key === 'scenario')
+        && scenarios.has(scenario) && pending.size < 128) {
         const ref = randomUUID();
-        pending.set(ref, now() + 300000);
-        count('preview');
+        const snapshot = { ...preview };
+        // The fixture changes its own current state after taking the snapshot.
+        // Only predefined synthetic scenarios are selectable, never real targets.
+        pending.set(ref, { snapshot, current: { ...snapshot, ...scenarios.get(scenario) },
+          expiry: at + 300000, outcome: undefined });
+        count(`preview_${scenario}`);
         // Correlation only. The caller may be any HTTP client, including a non-human.
         return { ...result('虚构排期预览。请在卡片中确认演示或取消。不会发布文章。'),
-          structuredContent: preview, _meta: { previewRef: ref } };
+          structuredContent: { ...snapshot, scenario }, _meta: { previewRef: ref, scenario } };
       }
       if (params.name === 'm1_record_choice' && Object.keys(args).length === 2
-        && ['confirm','cancel'].includes(args.choice) && pending.delete(args.ref)) {
-        count(args.choice);
-        return { ...result('演示结束，未发布。'), structuredContent: {
-          choice: args.choice, userVerified: false, publishAuthorized: false, published: false
-        } };
+        && ['confirm','cancel'].includes(args.choice) && pending.has(args.ref)) {
+        const entry = pending.get(args.ref);
+        if (entry.outcome !== undefined) {
+          count('already_final');
+          return receipt(args.choice, 'already_final');
+        }
+        const mismatch = ['site', 'article', 'revision', 'action', 'time', 'zone']
+          .find(key => entry.snapshot[key] !== entry.current[key]);
+        entry.outcome = args.choice === 'cancel' ? 'cancelled'
+          : mismatch ? `changed_${mismatch}` : 'unverified_confirmation';
+        count(entry.outcome);
+        // No documented user-action attestation enters this isolated endpoint.
+        return receipt(args.choice, entry.outcome);
       }
     }
     count('rejected');

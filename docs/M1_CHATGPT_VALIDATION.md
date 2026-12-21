@@ -310,6 +310,12 @@ pnpm exec tsx --test --test-concurrency=1 packages/database/test/tenant-provider
 - 对同一 HTTPS MCP 入口使用同一枚 Bearer 令牌发送相同的初始化请求。撤销前返回 HTTP 200 和有效初始化响应，距自然到期还有 297 秒。只撤销临时 Grant。签名事件首次投递成功，投递记录距撤销约 1.74 秒。确认送达后的下一次请求返回 HTTP 401，Bearer 挑战包含 `invalid_token`，距自然到期仍有 264 秒。WordPress 拒绝未到期令牌为 `PASS`。
 - 停用临时客户端，保留最小撤销审计记录。清理本机探针、标记文件和监听端口。两个 Plus 只读 Grant 均为活动状态，两站通过各自的 Plus 插件健康检查。M1 就绪返回 200。未采集或测试任何 Plus 访问令牌。
 
+### M1 隔离确认演示的状态变化与重复提交
+
+- 扩展独立确认演示，不加载 WordPress、真实身份或写入凭据。预览固定虚构站点、文章、版本、动作、当地发布时间和时区。服务端在预览后按预设场景改变当前站点、版本或日期时间，旧确认均被拒绝。取消和拒绝结束该预览，重复提交无法改变结果。
+- `node --test scripts/m1-preview.test.mjs scripts/m1-confirmation.test.mjs` 共 6 项通过。涵盖取消、换站、版本变化、改期、过期、重复提交和模型提供的确认字段。HTTP 对照也能获得未核验回执，表明调用私有 UI 工具只说明收到请求。演示没有发布函数，所有回执都标记用户未核验、无发布权限及未发布。未把测试回执当成 WordPress 身份证明。
+- [官方 MCP 服务端指南](https://developers.openai.com/plugins/build/mcp-server)说明注解用于宿主安全行为，服务端仍须检查授权和确认。[官方工具描述符](https://developers.openai.com/plugins/reference)及[组件桥接](https://developers.openai.com/plugins/build/chatgpt-ui)描述工具可见性和 UI 调用，未找到可由 WordPress 验证并绑定具体动作的用户确认凭据。M3 真实发布仍禁用。
+
 ### 剩余验收
 
 - 真实 OTP 重新登录、站点配对、ChatGPT 只读授权和健康检查通过。Renewal 试验证实免交互续期、刷新撤销及签名事件送达。真实确认界面通过，站点可验证的用户确认仍为 `NOT_CONFIRMED`。仅限 M1 试验，不开放公开注册。

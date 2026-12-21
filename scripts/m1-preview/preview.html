@@ -16,26 +16,54 @@ button:disabled{opacity:.5;cursor:default}
 <h2>海边散步指南</h2>
 <p>author-one.test　·　虚构文章 #42　·　版本 3</p>
 <p>模拟排期　2027 年 1 月 5 日 09:00<br>上海时间（UTC+8）</p>
+<p id="scenario"></p>
 <p id="status" role="status">正在加载预览…</p>
 <footer><button disabled data-choice="confirm">确认演示</button><button disabled data-choice="cancel">取消</button></footer>
 <script>
 const statusLine = document.querySelector('#status');
 const buttons = [...document.querySelectorAll('button')];
-let ref, sent = false, origin;
+let ref, scenario, sent = false, origin;
+const scenarios = {
+  baseline: '基准演示', site_change: '演示场景 · 预览后切换站点',
+  revision_change: '演示场景 · 预览后文章版本变化',
+  schedule_change: '演示场景 · 预览后排期时间变化',
+  repeat: '演示场景 · 确认后重复提交一次'
+};
+const outcomes = {
+  cancelled: '演示已取消。',
+  changed_site: '站点已变化，拒绝本次确认。',
+  changed_revision: '文章版本已变化，拒绝本次确认。',
+  changed_time: '排期时间已变化，拒绝本次确认。',
+  already_final: '已阻止重复提交。',
+  unverified_confirmation: '已收到演示操作，但无法核验用户确认。'
+};
 function send(message) {
   parent.postMessage({ jsonrpc:'2.0', ...message }, origin || '*');
 }
 function ready(meta) {
   if (sent || ref || typeof meta?.previewRef !== 'string') return;
   ref = meta.previewRef;
+  scenario = meta.scenario;
+  document.querySelector('#scenario').textContent = scenarios[scenario] || '';
   statusLine.textContent = '仅记录本次演示选择，5 分钟内有效。';
   buttons.forEach(b => b.disabled = false);
 }
-function finish(value) {
+function finish(value, repeated) {
   const result = value?.structuredContent;
-  statusLine.textContent = result?.published === false && ['cancel','confirm'].includes(result.choice)
-    ? (result.choice === 'cancel' ? '演示已取消。' : '已收到演示确认。') + ' 未发布文章。'
+  statusLine.textContent = result?.published === false && Object.hasOwn(outcomes, result.outcome)
+    ? (repeated ? '首次：未核验。重复：' : '') + outcomes[result.outcome] + ' 未发布文章。'
     : '未收到有效回执。请重新预览。';
+}
+function invoke(args, id) {
+  if (typeof window.openai?.callTool === 'function') return window.openai.callTool('m1_record_choice', args);
+  return new Promise(resolve => {
+    addEventListener('message', function listener(e) {
+      if (e.source !== parent || (origin && e.origin !== origin) || e.data?.jsonrpc !== '2.0' || e.data.id !== id) return;
+      removeEventListener('message', listener);
+      resolve(e.data.result);
+    });
+    send({ id, method:'tools/call', params:{ name:'m1_record_choice', arguments:args } });
+  });
 }
 addEventListener('message', e => {
   if (e.source !== parent || (origin && e.origin !== origin)) return;
@@ -47,7 +75,6 @@ addEventListener('message', e => {
     send({ method:'ui/notifications/size-changed', params:{ height:document.documentElement.scrollHeight } });
   }
   if (msg.method === 'ui/notifications/tool-result') ready(msg.params?._meta);
-  if (sent && msg.id === 2) finish(msg.result);
 });
 addEventListener('openai:set_globals', () => ready(window.openai?.toolResponseMetadata));
 send({ id:1, method:'ui/initialize', params:{ appInfo:{ name:'WPAuto Preview', version:'1.0.0' },
@@ -60,8 +87,10 @@ for (const button of buttons) button.onclick = async event => {
   statusLine.textContent = '正在核对本次选择…';
   const args = { ref:ref, choice:button.dataset.choice };
   try {
-    if (typeof window.openai?.callTool === 'function') finish(await window.openai.callTool('m1_record_choice', args));
-    else send({ id:2, method:'tools/call', params:{ name:'m1_record_choice', arguments:args } });
+    const first = await invoke(args, 2);
+    if (first?.structuredContent?.outcome === 'unverified_confirmation' && scenario === 'repeat') {
+      finish(await invoke(args, 3), true);
+    } else finish(first);
   } catch { finish(); }
 };
 </script>
