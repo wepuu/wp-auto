@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;padding:12px;font:15px system-ui;color:CanvasText;background:Canvas}iframe{width:100%;height:525px;border:0}p{margin:.4rem 0}</style>
+<p id="note">正在加载 WordPress 独立演示…</p>
+<iframe id="proof" title="WordPress 独立确认演示" hidden></iframe>
+<script>
+const note = document.querySelector('#note');
+const frame = document.querySelector('#proof');
+let parentOrigin;
+function send(message) {
+  parent.postMessage({jsonrpc:'2.0', ...message}, parentOrigin || '*');
+}
+function show(meta) {
+  if (!frame.hidden || !/^[a-f0-9]{32}$/.test(meta?.ref || '')) return;
+  frame.src = 'https://m1-wp2.wpauto.cc/m1-trusted-confirm?ref=' + meta.ref;
+  frame.hidden = false;
+  note.textContent = '下面是独立 WordPress 确认页。只输入本次演示专用口令。';
+  send({method:'ui/notifications/size-changed',params:{height:575}});
+}
+addEventListener('message', e => {
+  if (e.source !== parent || (parentOrigin && e.origin !== parentOrigin) || e.data?.jsonrpc !== '2.0') return;
+  if (e.data.id === 1 && e.data.result) {
+    if (e.origin !== 'null') parentOrigin = e.origin;
+    send({method:'ui/notifications/initialized',params:{}});
+  }
+  if (e.data.method === 'ui/notifications/tool-result') show(e.data.params?._meta);
+});
+addEventListener('openai:set_globals',()=>show(window.openai?.toolResponseMetadata));
+send({id:1,method:'ui/initialize',params:{appInfo:{name:'WPAuto M1 Site Confirmation',version:'1.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'}});
+show(window.openai?.toolResponseMetadata);
+</script></html>
