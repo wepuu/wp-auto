@@ -23,7 +23,9 @@
 
 ## C · 获得具体授权后进行公网试验
 
-### ChatGPT Business 私测入口
+### ChatGPT 私测入口
+
+双站实测由用户在一个 Plus 账号完成，见[双站记录](M1_CHATGPT_VALIDATION.md)。以下 Business 角色步骤仅适用于此前的工作区试验。后续按实际套餐分别记录私有插件创建、切站、自然到期和目录安装结果。
 
 1. 用 Business 管理员或所有者身份在网页版打开「插件 → ＋ → 添加自定义 MCP 服务器」。按[当前插件流程](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)逐个确认风险，无需先开开发者模式。先核对表单，暂不扫描或发布。
 2. 管理员在 WordPress 完成配对后，核对未授权挑战、资源发现及签发者。表单使用插件显示的完整 HTTPS 地址，路径为 `/wp-json/wp-auto/mcp`。不得填写网站首页、授权服务地址或再追加 `/mcp`。
