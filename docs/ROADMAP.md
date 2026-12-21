@@ -28,6 +28,9 @@ OAuth client reached both WordPress hosts under one parent domain. Switching
 back needed no reconnection. After natural access-token expiry, each Plus
 plugin independently rotated its own refresh token once without a new code
 exchange. Multi-day reliability and the absolute lifetime remain untested.
+Revoking Site 2 blocked its connection and delivered a signed event only to
+that site. Site 1 renewed under its original Grant. Site 2 reconnected with
+a new Grant after explicit consent.
 The synthetic preview received both cancel and confirm actions. Directory
 eligibility, unrelated public domains and site-verifiable user approval remain
 open. Keep M3 publishing disabled.
