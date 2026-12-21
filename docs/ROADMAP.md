@@ -31,6 +31,9 @@ exchange. Multi-day reliability and the absolute lifetime remain untested.
 Revoking Site 2 blocked its connection and delivered a signed event only to
 that site. Site 1 renewed under its original Grant. Site 2 reconnected with
 a new Grant after explicit consent.
+In a separate M1 read-only test, Site 2 accepted an access token before
+revocation and rejected the same unexpired token after signed delivery.
+Both existing Plus connections passed their health checks afterward.
 The synthetic preview received both cancel and confirm actions. Directory
 eligibility, unrelated public domains and site-verifiable user approval remain
 open. Keep M3 publishing disabled.
