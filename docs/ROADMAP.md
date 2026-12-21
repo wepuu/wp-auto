@@ -25,7 +25,9 @@ profile](ADR-M1-EXPLICIT-OFFLINE-CONSENT.md) is adopted for M1 testing.
 Local two-domain isolation passed. The tester confirmed creating both private
 plugins on one ChatGPT Plus account. Each site had a separate Grant. One
 OAuth client reached both WordPress hosts under one parent domain. Switching
-back needed no reconnection. Natural expiry on Plus remains unverified.
+back needed no reconnection. After natural access-token expiry, each Plus
+plugin independently rotated its own refresh token once without a new code
+exchange. Multi-day reliability and the absolute lifetime remain untested.
 The synthetic preview received both cancel and confirm actions. Directory
 eligibility, unrelated public domains and site-verifiable user approval remain
 open. Keep M3 publishing disabled.
