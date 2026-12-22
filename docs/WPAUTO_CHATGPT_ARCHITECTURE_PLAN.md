@@ -2,7 +2,7 @@
 
 首版面向自托管 WordPress 的个人站长。站长安装一次 `wp-auto-connector`，主动配对站点并授权 ChatGPT。以后在授权有效期间，站长可以换一个对话继续编辑同一篇文章，在 ChatGPT 中确认发布，随时撤销访问。
 
-[产品路线图](ROADMAP.md)的 M1 正在验证。[显式离线同意](ADR-M1-EXPLICIT-OFFLINE-CONSENT.md)已纳入只读 OAuth 架构，仅在 M1 运行。[验收记录](M1_CHATGPT_VALIDATION.md)区分已完成的一次性实测和后续可配置实现。M2–M6 尚未验收。
+[产品路线图](ROADMAP.md)的 M1 正在验证。[显式离线同意](ADR-M1-EXPLICIT-OFFLINE-CONSENT.md)已纳入只读 OAuth 架构，仅在 M1 运行。[验收记录](M1_CHATGPT_VALIDATION.md)区分已完成的一次性实测和后续可配置实现。[M2 单站 Plus 实测](M2_VALIDATION.md)已验证跨对话续期与分步草稿编辑。组合操作的首次异常待定位。[完整创作授权](ADR-M2-CREATION-CONSENT.md)仅在此次测试中启用，现场已恢复只读配置。M3–M6 尚未验收。
 
 ## 一次连接后的使用体验
 

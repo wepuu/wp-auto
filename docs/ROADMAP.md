@@ -8,7 +8,7 @@ and a validation record.
 
 ## WPAuto V1 - ChatGPT for self-hosted WordPress
 
-**Next priority: M1, ChatGPT feasibility.** The target user is an individual
+**M1 distribution remains open. M2 has a bounded Plus trial.** The target user is an individual
 site owner. Install `wp-auto-connector`, pair the site once and authorize
 ChatGPT for that site. Resume work across conversations while authorization
 remains valid. Draft and edit on request, then confirm publication, scheduling
@@ -39,6 +39,13 @@ synthetic confirmation and blocked cancellation and a changed schedule.
 The server-side checks also rejected a changed site, revision and duplicate
 submission. Real publishing and directory iframe review remain pending.
 Directory eligibility and unrelated public domains remain open.
+
+[The M2 trial](M2_VALIDATION.md) verified cross-chat draft editing after
+natural token expiry, categories, tags, an existing featured image, a prompt
+and Rank Math fields on one site. The combined edit stopped after taxonomy.
+Separate media and SEO steps passed. The original failure remains unexplained.
+Revocation blocked reuse and the temporary creator setup was removed.
+The two original reader grants remain active. No publishing was tested.
 
 | Milestone | Outcome required to pass |
 | --- | --- |
