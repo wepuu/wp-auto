@@ -38,10 +38,18 @@ test('M2 creator is single-site, explicit and independent of the reader', () => 
   const settings = { ...env, WEPUU_M2_CREATION_PROFILE: JSON.stringify(create) };
   const creator = loadCreationProfile(settings, issuer, clients);
   const reader = loadOfflineProfile(settings, issuer, clients);
+  assert.equal(creator?.burstResource, undefined);
+  const enabled = { ...settings, WEPUU_M2_CREATION_PROFILE: JSON.stringify({ ...create, refreshLimitPerMinute: 20 }) };
+  assert.equal(loadCreationProfile(enabled, issuer, clients)?.burstResource, resource);
+  assert.deepEqual(loadOfflineProfile(enabled, issuer, clients), reader);
+  assert.throws(() => loadOfflineProfile({
+    WEPUU_M1_OFFLINE_PROFILE: JSON.stringify({ ...config, refreshLimitPerMinute: 20 })
+  }, issuer, clients));
   assert.equal(loadCreationProfile(env, issuer, [client]), undefined);
   assert.throws(() => loadCreationProfile(env, issuer, clients));
   assert.throws(() => loadCreationProfile(settings, issuer, [client]));
-  for (const patch of [{ resources: config.resources }, { clientId }, { issuer: issuer + '/' }]) {
+  for (const patch of [{ resources: config.resources }, { clientId }, { issuer: issuer + '/' },
+    { refreshLimitPerMinute: 21 }, { refreshLimitPerMinute: '20' }, { refreshLimitPerMinute: 0 }]) {
     assert.throws(() => loadCreationProfile({
       WEPUU_M2_CREATION_PROFILE: JSON.stringify({ ...create, ...patch })
     }, issuer, clients));

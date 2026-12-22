@@ -85,7 +85,17 @@ test('M2 creator requires consent and preserves all five scopes through rotation
 test('M2 creator replay cannot issue a token and invalidates the rotated family',
   options, (t) => exerciseClient(t, 'creation', true));
 
-async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal' | 'creation', replay = false) {
+test('M2 burst defaults to ten refreshes and returns a retryable response',
+  options, (t) => exerciseClient(t, 'creation', false, 10));
+
+test('M2 burst does not raise the reader limit alongside an enabled creator',
+  options, (t) => exerciseClient(t, 'renewal', false, 10));
+
+test('M2 burst opt-in allows twenty and still enforces rotation',
+  options, (t) => exerciseClient(t, 'creation', false, 20));
+
+async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal' | 'creation', replay = false,
+  burst?: 10 | 20) {
   const creation = mode === 'creation';
   const renewable = creation || mode === 'renewal';
   const permissions = creation
@@ -93,6 +103,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     : ['mcp:read'];
   const clientId = mode === 'native' ? 'wepuu-e2e-lifecycle'
     : creation ? 'wpauto-chatgpt-create-demo' : mode === 'renewal' ? 'wpauto-chatgpt-read-demo' : 'm1-simulated-web';
+  const concurrentCreator = mode === 'renewal' && burst === 10;
   const resources = mode === 'renewal'
     ? ['https://author-one.test/wp-json/wp-auto/mcp', 'https://author-two.test/wp-json/wp-auto/mcp'] : fixtureResources;
   const callback = mode === 'native' ? 'http://127.0.0.1:49152/callback'
@@ -110,7 +121,10 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
   const secrets = [{ version: 1, value: randomBytes(48).toString('base64url') }];
   await writeFile(authSecretsFile, JSON.stringify({ secrets }), { mode: 0o600 });
   const environment = { WEPUU_DATABASE_URL: databaseUrl, WEPUU_CONTROL_PUBLIC_ORIGIN: issuer,
-    ...(creation ? { WEPUU_M2_CREATION_PROFILE: JSON.stringify({ issuer, clientId, resources: [resources[0]] }) } : {}),
+    ...(creation || concurrentCreator ? { WEPUU_M2_CREATION_PROFILE: JSON.stringify({
+      issuer, clientId: concurrentCreator ? 'wpauto-chatgpt-create-demo' : clientId,
+      resources: [resources[0]], ...(burst === 20 || concurrentCreator ? { refreshLimitPerMinute: 20 } : {})
+    }) } : {}),
     ...(mode === 'renewal' ? { WEPUU_M1_OFFLINE_PROFILE: JSON.stringify({ issuer, clientId, resources }) } : {}),
     WEPUU_SIGNING_KEYRING_FILE: keyring, WEPUU_ACCOUNT_AUTH_SECRETS_FILE: authSecretsFile,
     WEPUU_OAUTH_ARTIFACT_KEYS_JSON: JSON.stringify([randomBytes(32).toString('base64url')]),
@@ -132,6 +146,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
   } else {
     // Both clients need a valid callback to exercise the tenant checks, not just redirect validation.
     await register(clientId, callback);
+    if (concurrentCreator) await register('wpauto-chatgpt-create-demo', callback);
     await register(otherClient, callback);
   }
   let currentOtp = '';
@@ -346,6 +361,42 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     const refresh = (token: string, site = 0) => endpoint.request('/token', new URLSearchParams({
       client_id: clientId, grant_type: 'refresh_token', refresh_token: token, resource: resources[site] ?? ''
     }));
+    if (burst) {
+      // Keep the entire burst in one PostgreSQL fixed-minute window.
+      const { rows } = await pool.query<{ seconds: number }>(
+        'SELECT EXTRACT(second FROM clock_timestamp())::float8 AS seconds'
+      );
+      const second = rows[0]?.seconds ?? 0;
+      if (second >= 45) await new Promise((resolve) => setTimeout(resolve, (61 - second) * 1000));
+      let current = first;
+      for (let i = 0; i < burst; i++) {
+        const next = await checkToken(0, await refresh(current), true);
+        assert.ok(next && next !== current);
+        current = next;
+      }
+      const blocked = await refresh(current);
+      const body = await blocked.json() as Record<string, unknown>;
+      assert.equal(blocked.headers.get('retry-after'), '60');
+      assert.match(blocked.headers.get('cache-control') ?? '', /no-store/u);
+      assert.equal(blocked.status, 429);
+      assert.equal(body['error'], 'temporarily_unavailable');
+      assert.ok(!('access_token' in body) && !('refresh_token' in body));
+      const active = await pool.query(`SELECT 1 FROM oauth.secret_artifacts
+        WHERE model='RefreshToken' AND consumed_at IS NULL AND expires_at > now()
+        AND payload->>'grantId' = $1`, [grants[0]]);
+      assert.equal(active.rowCount, 1, 'budget_rejection_preserves_credential');
+      // Observe a real fixed-window reset once, without changing clocks or counters.
+      if (burst !== 20) return;
+      const boundary = await pool.query<{ wait: number }>(
+        'SELECT (61 - EXTRACT(second FROM clock_timestamp()))::float8 AS wait'
+      );
+      await new Promise((resolve) => setTimeout(resolve, (boundary.rows[0]?.wait ?? 61) * 1000));
+      const recovered = await checkToken(0, await refresh(current), true);
+      assert.ok(recovered && recovered !== current);
+      assert.equal((await refresh(current)).status, 400, 'replay_denied');
+      assert.equal((await refresh(recovered)).status, 400, 'family_revoked');
+      return;
+    }
     const rotated = await checkToken(0, await refresh(first), true);
     assert.ok(rotated && rotated !== first);
     if (replay) {

@@ -1168,6 +1168,17 @@ export class PostgresSecurityAuditSink implements SecurityAuditSink {
 
 type ProviderPayload = Record<string, unknown>;
 
+export class RefreshFamilyRateLimitError extends Error {
+  readonly statusCode = 429;
+  readonly expose = true;
+
+  constructor() {
+    super('temporarily_unavailable');
+  }
+}
+
+type CreatorBurst = Readonly<{ clientId: string; resource: string }>;
+
 class OAuthInvalidGrantError extends Error {
   readonly error = 'invalid_grant';
   readonly error_description = 'grant request is invalid';
@@ -1262,19 +1273,22 @@ export class PostgresOidcAdapter {
   readonly #codec: SecretArtifactCodec;
   readonly #rateLimitCodec: RateLimitSubjectCodec | undefined;
   readonly #grantRevocationReason: GrantRevocationReasonResolver;
+  readonly #creatorBurst: CreatorBurst | undefined;
 
   constructor(
     model: string,
     database: Database,
     codec: SecretArtifactCodec,
     rateLimitCodec?: RateLimitSubjectCodec,
-    grantRevocationReason: GrantRevocationReasonResolver = () => 'token_revoked'
+    grantRevocationReason: GrantRevocationReasonResolver = () => 'token_revoked',
+    creatorBurst?: CreatorBurst
   ) {
     this.#model = model;
     this.#database = database;
     this.#codec = codec;
     this.#rateLimitCodec = rateLimitCodec;
     this.#grantRevocationReason = grantRevocationReason;
+    this.#creatorBurst = creatorBurst;
   }
 
   async upsert(id: string, payload: ProviderPayload, expiresIn?: number): Promise<void> {
@@ -1387,16 +1401,32 @@ export class PostgresOidcAdapter {
              FOR UPDATE`,
             [this.#model, lookup.version, Buffer.from(lookup.digest)]
           );
-          const grantId = stored.rows[0]?.payload['grantId'];
-          if (stored.rowCount !== 1) continue;
+          const payload = stored.rows[0]?.payload;
+          if (!payload) continue;
+          const grantId = payload['grantId'];
           if (typeof grantId !== 'string' || this.#rateLimitCodec === undefined) {
-            return 'rate_limited';
+            throw new Error('refresh_limiter_unavailable');
+          }
+          // Only the validated single-site creator profile can opt into a larger
+          // budget. Match the locked credential to the active business grant.
+          let limit = 10;
+          const burst = this.#creatorBurst;
+          if (burst && payload['clientId'] === burst.clientId && typeof payload['accountId'] === 'string') {
+            const binding = await client.query(
+              `SELECT 1 FROM platform.grants g
+               JOIN platform.sites s ON s.tenant_id = g.tenant_id AND s.id = g.site_id
+               WHERE g.id = $1 AND g.subject_id = $2 AND g.client_id = $3 AND s.resource_uri = $4
+                 AND g.scopes = $5::text[] AND g.status = 'active' AND s.status = 'active'`,
+              [grantId, payload['accountId'], burst.clientId, burst.resource, MCP_SCOPE_ORDER]
+            );
+            if (binding.rowCount === 1) limit = 20;
           }
           const allowed = await client.query<{ allowed: boolean }>(
             'SELECT oauth.consume_rate_limit($1, $2, $3, $4, now()) AS allowed',
-            ['oauth.refresh_family', Buffer.from(this.#rateLimitCodec.digest('oauth.refresh_family', grantId)), 10, 60]
+            ['oauth.refresh_family', Buffer.from(this.#rateLimitCodec.digest('oauth.refresh_family', grantId)), limit, 60]
           );
-          if (allowed.rows[0]?.allowed !== true) return 'rate_limited';
+          if (allowed.rows[0]?.allowed === false) return 'rate_limited';
+          if (allowed.rows[0]?.allowed !== true) throw new Error('refresh_limiter_unavailable');
         }
         const result = await client.query(
           `UPDATE oauth.secret_artifacts
@@ -1424,7 +1454,7 @@ export class PostgresOidcAdapter {
       }
       return 'missing';
     });
-    if (consumed === 'rate_limited') throw new Error('refresh_family_rate_limited');
+    if (consumed === 'rate_limited') throw new RefreshFamilyRateLimitError();
     if (consumed === 'replay') throw new OAuthInvalidGrantError();
     if (consumed !== 'consumed') throw new Error('oauth_artifact_already_consumed');
   }
@@ -1469,11 +1499,12 @@ export function createOidcAdapterFactory(
   database: Database,
   codec: SecretArtifactCodec,
   rateLimitCodec?: RateLimitSubjectCodec,
-  grantRevocationReason?: GrantRevocationReasonResolver
+  grantRevocationReason?: GrantRevocationReasonResolver,
+  creatorBurst?: CreatorBurst
 ): new (model: string) => PostgresOidcAdapter {
   return class BoundPostgresOidcAdapter extends PostgresOidcAdapter {
     constructor(model: string) {
-      super(model, database, codec, rateLimitCodec, grantRevocationReason);
+      super(model, database, codec, rateLimitCodec, grantRevocationReason, creatorBurst);
     }
   };
 }

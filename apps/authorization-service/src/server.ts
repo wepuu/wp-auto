@@ -13,6 +13,7 @@ import {
   PostgresOAuthClientRepository,
   PostgresRevocationOutbox,
   PostgresResourceRegistry,
+  RefreshFamilyRateLimitError,
   PostgresSigningKeyRepository,
   createOidcAdapterFactory,
   rateLimitSubjectCodecFromEnvironment,
@@ -228,11 +229,13 @@ export function loadOfflineProfile(environment: NodeJS.ProcessEnv, issuer: strin
 
 const creationSchema = profileSchema.extend({
   clientId: z.string().regex(/^wpauto-chatgpt-create-[a-z0-9-]{1,64}$/u),
-  resources: profileSchema.shape.resources.length(1)
+  resources: profileSchema.shape.resources.length(1),
+  refreshLimitPerMinute: z.literal(20).optional()
 }).strict();
 
 export function loadCreationProfile(environment: NodeJS.ProcessEnv, issuer: string,
-  clients: readonly { clientId: string; redirectUris: readonly string[] }[]): OfflineProfile | undefined {
+  clients: readonly { clientId: string; redirectUris: readonly string[] }[]):
+  (OfflineProfile & { readonly burstResource?: string }) | undefined {
   const dedicated = clients.filter((client) => creationClient(client.clientId));
   const raw = environment['WEPUU_M2_CREATION_PROFILE'];
   if (raw === undefined && dedicated.length === 0) return undefined;
@@ -245,7 +248,11 @@ export function loadCreationProfile(environment: NodeJS.ProcessEnv, issuer: stri
     || client.redirectUris[0] !== 'https://chatgpt.com/connector_platform_oauth_redirect') {
     throw new Error('invalid_m2_creation_profile');
   }
-  return { clientId: client.clientId, resources: new Set(parsed.data.resources) };
+  const [resource] = parsed.data.resources;
+  return {
+    clientId: client.clientId, resources: new Set(parsed.data.resources),
+    ...(parsed.data.refreshLimitPerMinute === 20 && resource ? { burstResource: resource } : {})
+  };
 }
 
 function renewalScopes(value: unknown, clientId: string): boolean {
@@ -572,7 +579,8 @@ export async function startAuthorizationService(
         database,
         secretArtifactCodecFromEnvironment(environment),
         rateLimitCodec,
-        providerRequestContext.resolve
+        providerRequestContext.resolve,
+        creator?.burstResource ? { clientId: creator.clientId, resource: creator.burstResource } : undefined
       ),
       resourceRegistry: new PostgresResourceRegistry(database),
       grantClaimsResolver: new PostgresGrantClaimsResolver(database),
@@ -610,6 +618,13 @@ export async function startAuthorizationService(
     runWorker();
     provider.on('authorization.error', (_context, error) => {
       console.warn(JSON.stringify(grantFailureDiagnostic(error)));
+    });
+    provider.on('grant.error', (context, error) => {
+      if (error instanceof RefreshFamilyRateLimitError) {
+        context.set('Retry-After', '60');
+        context.set('Cache-Control', 'no-store');
+        console.warn(JSON.stringify({ stage: 'token', code: 'refresh_family_rate_limited' }));
+      }
     });
     provider.on('server_error', (_context, error) => {
       console.error(JSON.stringify(grantFailureDiagnostic(error)));
