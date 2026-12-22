@@ -8,23 +8,27 @@ import sys
 
 root = Path(__file__).resolve().parent
 name = 'wpauto-m3-' + secrets.token_hex(6)
-env = dict(os.environ, MARIADB_RANDOM_ROOT_PASSWORD='1', MARIADB_USER='m3',
+env = dict(os.environ, POSTGRES_PASSWORD=secrets.token_hex(24), MARIADB_RANDOM_ROOT_PASSWORD='1', MARIADB_USER='m3',
            MARIADB_DATABASE='wordpress', MARIADB_PASSWORD=secrets.token_urlsafe(32))
 env['WORDPRESS_DB_PASSWORD'] = env['MARIADB_PASSWORD']
+env['WEPUU_TEST_DATABASE_URL'] = 'postgres://postgres:' + env['POSTGRES_PASSWORD'] + '@127.0.0.1:5432/postgres'
 cleanup = []
 
 
 def docker(stage, *args, data=None):
     result = subprocess.run(['docker', *args], input=data, capture_output=True, env=env)
+    if stage == 'joint':
+        for match in re.findall(rb'mcp_http_[0-9]+|fixture_setup|intent_binding|mcp_result|ERR_[A-Z_]+|[a-z0-9-]+[.]ts:[0-9]+:[0-9]+|error TS[0-9]+', result.stdout + result.stderr):
+            print(match.decode())
     if result.returncode:
         sys.exit(stage + '_failed')
     return result.stdout
 
 
+joint = os.environ.get('M3_LOOPBACK_FIXTURE') == '1'
 try:
     docker('network', 'network', 'create', '--internal', '--subnet', '10.253.103.0/24', name)
     cleanup.append(['network', 'rm', name])
-    config = "define('WP_AUTO_CONNECTOR_M3_CLIENT','wpauto-chatgpt-publish-demo');" if len(sys.argv)==2 else ''
     for role, args in [
         ('db', ['-e', 'MARIADB_RANDOM_ROOT_PASSWORD', '-e', 'MARIADB_DATABASE',
                 '-e', 'MARIADB_USER', '-e', 'MARIADB_PASSWORD', 'mariadb:11.8.5']),
@@ -32,7 +36,7 @@ try:
                 '-e', 'WORDPRESS_DB_PASSWORD', '-e', 'WORDPRESS_DB_NAME=wordpress',
                 '-e', "WORDPRESS_CONFIG_EXTRA=define('WP_ENVIRONMENT_TYPE','local');"
                       "define('WP_HOME','http://127.0.0.1');define('WP_SITEURL',WP_HOME);"
-                      "define('WP_HTTP_BLOCK_EXTERNAL',true);define('DISABLE_WP_CRON',true);" + config,
+                      "define('WP_HTTP_BLOCK_EXTERNAL',true);define('DISABLE_WP_CRON',true);",
                 'wordpress:6.9.4-php8.3-apache'])]:
         container = name + '-' + role
         docker(role, 'run', '--pull=never', '--log-driver=none', '-d', '--name', container,
@@ -52,12 +56,40 @@ try:
         docker('resource', 'exec', container, 'mkdir', '-p', 'wp-content/mu-plugins')
         docker('fixture', 'exec', '-i', container, 'sh', '-c',
                'cat > wp-content/mu-plugins/m3-test.php',
-               data=b"<?php add_filter('rest_url',fn($url)=>set_url_scheme($url,'https'));")
-        source = (root.parent / 'm2/setup.php').read_text().replace('m2.test','127.0.0.1')
-        source = source.replace(",'seo-by-rank-math/rank-math.php'",'')
+               data=(b"<?php add_filter('rest_url',fn($url)=>str_replace('http://127.0.0.1','https://a.tenant-p3d.example.test',$url));"
+                     if joint else (root / 'faults.php').read_bytes()))
+        source = (root / 'setup.php').read_text(encoding='utf8')
         setup = docker('setup', 'exec', '-i', '-u', 'www-data', container, 'php', data=source.encode())
-        if b'M2 passed' not in setup:
+        if b'M3 installed' not in setup:
             sys.exit('activation_failed')
+        default = docker('default', 'exec', '-i', '-u', 'www-data', container, 'php',
+                         data=(root / 'default.php').read_bytes())
+        if b'M3 default_ok' not in default:
+            sys.exit('default_failed')
+        print('default_ok')
+        docker('enable', 'exec', '-i', container, 'sh', '-c',
+               'cat > wp-content/mu-plugins/m3-enable.php',
+               data=b"<?php define('WP_AUTO_CONNECTOR_M3_CLIENT','wpauto-chatgpt-publish-demo');")
+        if joint:
+            docker('seed-copy', 'cp', str(root / 'seed.php'), container + ':/tmp/m3-seed.php')
+            docker('listen', 'exec', '-d', '-u', 'www-data', container, 'php', '/tmp/m3-seed.php')
+            for suffix, args in [
+                ('-pg', ['-e','POSTGRES_PASSWORD','postgres:16.10-alpine']),
+                ('-node', ['-e','WEPUU_TEST_DATABASE_URL','-e','M3_LOOPBACK_FIXTURE=1',
+                           '-w','/m3','node:26.11.1-bookworm-slim','sleep','1800'])]:
+                docker('start', 'run', '--pull=never','--log-driver=none','-d','--name',name+suffix,
+                       '--network','container:'+container,*args)
+                cleanup.append(['rm','-fv',name+suffix])
+            docker('pg', 'exec',name+'-pg','sh','-c','for i in $(seq 1 90); do pg_isready -h 127.0.0.1 -U postgres && exit 0; sleep 1; done; exit 1')
+            docker('source','cp',os.environ['M3_LINUX_ARCHIVE'],name+'-node:/tmp/source.tar')
+            result=docker('joint','exec',name+'-node','sh','-ec',
+                'tar xf /tmp/source.tar && node node_modules/typescript/bin/tsc -b --pretty false && '
+                'ESBUILD_BINARY_PATH=/m3/bin/esbuild node --import tsx --test --test-reporter=tap '
+                '--test-name-pattern="M3 isolated" packages/database/test/tenant-provider-http.test.ts')
+            if b'# pass 1' not in result:
+                sys.exit('joint_unconfirmed')
+            print('oauth_mcp_rotation_ok')
+            sys.exit(0)
         out = docker('publish', 'exec', '-i', '-u', 'www-data', container, 'php',
                      data=(root / 'publish.php').read_bytes())
     else:

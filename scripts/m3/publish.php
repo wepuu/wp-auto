@@ -134,11 +134,31 @@ call3(2,['ref'=>$r['ref']]);
 ok(status3($r)==='cancelled','cancel');
 $r=prep3($id);
 update_post_meta($id,'rank_math_title','Changed');
-review3($r);
+request3($r['review_url']);
 ok(status3($r)==='paused','stale');
 $r=prep3($id);
 $old=request3($r['review_url']);
-review3($r);
+preg_match('/name="_wpnonce" value="([^"]+)"/',$old,$matches);
+$multi=curl_multi_init();
+$handles=[];
+for($n=0;$n<2;$n++) {
+    $h=curl_copy_handle($curl);
+    foreach(curl_getinfo($curl,CURLINFO_COOKIELIST) as $cookie) curl_setopt($h,CURLOPT_COOKIELIST,$cookie);
+    curl_setopt($h,CURLOPT_POSTFIELDS,http_build_query(['_wpnonce'=>$matches[1],'choice'=>'approve']));
+    curl_multi_add_handle($multi,$h);
+    $handles[]=$h;
+}
+do {
+    $rc=curl_multi_exec($multi,$running);
+    if($running) curl_multi_select($multi,1);
+} while ($running && $rc===CURLM_OK);
+foreach($handles as $h) {
+    ok(curl_getinfo($h,CURLINFO_HTTP_CODE)===200,'concurrent_response');
+    curl_multi_remove_handle($multi,$h);
+}
+curl_multi_close($multi);
+global $wpdb;
+ok((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta WHERE post_id=%d AND meta_key='m3_count'",$id))===1,'single_effect');
 clean_post_cache($id);
 ok(status3($r)==='published' && get_post_status($id)==='publish','publish');
 preg_match('/name="_wpnonce" value="([^"]+)"/',$old,$matches);
@@ -149,24 +169,49 @@ ok(get_post_status($id)==='publish'&&get_post_field('post_title',$id)==='Demo','
 review3($r);
 clean_post_cache($id);
 ok(status3($r)==='published'&&get_post_field('post_title',$id)==='Revised'&&get_post_field('post_content',$id)==='Second','update');
-$a=draft3();$b=draft3();$c=draft3();
+$r=prep3($id,'update',['title'=>'M3 rollback','content'=>'Should not persist']);
+review3($r);
+clean_post_cache($id);
+ok(status3($r)==='unknown'&&get_post_status($id)==='publish'&&get_post_field('post_title',$id)==='Revised'&&get_post_field('post_content',$id)==='Second','conflict_rollback');
+$late=draft3();
+wp_update_post(['ID'=>$late,'post_title'=>'M3 delayed']);
+$r=prep3($late);
+$html=request3($r['review_url']);
+preg_match('/name="_wpnonce" value="([^"]+)"/',$html,$matches);
+curl_setopt($curl,CURLOPT_TIMEOUT_MS,700);
+request3($r['review_url'],['_wpnonce'=>$matches[1],'choice'=>'approve']);
+ok(curl_errno($curl)===CURLE_OPERATION_TIMEDOUT,'response_timeout');
+curl_setopt($curl,CURLOPT_TIMEOUT,5);
+ok(status3($r)==='published','timeout_readback');
+ok((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta WHERE post_id=%d AND meta_key='m3_count'",$late))===1,'timeout_once');
+$a=draft3();$b=draft3();$c=draft3();$d=draft3();
 $at=time()+8;
-foreach([$a,$b] as $post) {
+foreach([$a,$b,$d] as $post) {
     $jobs[$post]=prep3($post,'schedule',['utc'=>$at]);
     review3($jobs[$post]);
     ok(status3($jobs[$post])==='scheduled','schedule');
 }
 $r=prep3($c);
 wp_update_post(['ID'=>$b,'post_title'=>'Mismatch']);
+ok(status3($jobs[$b])==='paused','early_pause');
 $g->revoke($grant);
+review3($jobs[$d],'cancel');
+ok($wpdb->get_var($wpdb->prepare("SELECT state FROM {$wpdb->prefix}wp_auto_connector_intents WHERE ref=%s",$jobs[$d]['ref']))==='cancelled','owner_cancel_disconnected');
 request3($r['review_url']);
 ok(curl_getinfo($curl,CURLINFO_HTTP_CODE)===403,'revoked');
 sleep(max(0,$at-time()+1));
+request3(home_url('/wp-cron.php'));
+for ($i=0;$i<50;$i++) {
+    clean_post_cache($a);
+    if(get_post_status($a)==='publish') break;
+    usleep(100000);
+}
+ok(get_post_status($a)==='publish','cron_dispatch');
 foreach([$a,$b] as $post) {
     do_action('wp_auto_connector_publish_due',$jobs[$post]['ref']);
     do_action('wp_auto_connector_publish_due',$jobs[$post]['ref']);
 }
 clean_post_cache($a);clean_post_cache($b);
 ok(get_post_status($a)==='publish','due_after_disconnect');
-ok(get_post_status($b)==='draft'&&get_post_status($c)==='draft','changed_paused');
+ok(get_post_status($d)==='draft'&&get_post_status($b)==='draft'&&get_post_status($c)==='draft','changed_paused');
 echo "M3 passed\n";

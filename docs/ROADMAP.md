@@ -56,7 +56,7 @@ The two original reader grants remain active. No publishing was tested.
 | --- | --- |
 | M1 · ChatGPT feasibility | Verify direct site access, OAuth renewal and revocation in a supported workspace. Establish a viable directory route for independent site domains and a verifiable in-chat confirmation flow before promising either. |
 | M2 · Draft workflow | Create, edit and reopen one draft across chats. Verify categories, image prompts, featured media and Rank Math fields. A retry creates no duplicate. |
-| M3 · Confirmed publishing | [Local identity rehearsal](M3_VALIDATION.md) passed. After [ADR review](ADR-M3-TRUSTED-PUBLISHING.md) and separate connector approval, verify immediate publication, scheduled publication and updates to live articles. Preserve the 23 existing tools and their draft restrictions. |
+| M3 · Confirmed publishing | [Local Docker trials](M3_VALIDATION.md) passed for immediate and scheduled publication, live title and body edits, and OAuth rotation through MCP. The [local candidate](ADR-M3-TRUSTED-PUBLISHING.md) preserves the original 23 tools. In-chat confirmation and isolated Plus field acceptance remain open. |
 | M4 · SEO and hosting | Verify Rank Math, Yoast and AIOSEO separately. Publish tested host requirements and explain blocked connections without proxying content. |
 | M5 · SaaS readiness | Demonstrate tenant and site isolation, revocation propagation, least privilege, content-free diagnostics and recovery. Record separate decisions for readiness, public registration and directory submission. |
 | M6 · Directory distribution | After approval, demonstrate discovery, self-service setup, reuse, confirmed publishing and disconnect with an eligible personal account, without workspace administrator help. |

@@ -315,6 +315,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     return jar.request('/token', new URLSearchParams({ grant_type: 'authorization_code', client_id: selectedClient,
       code: request.code, code_verifier: request.verifier, redirect_uri: callback, resource: resources[resourceIndex] ?? '' }));
   };
+  let localRef: string | undefined;
   async function checkToken(i: number, response: Response, offline: boolean) {
     const body = await response.json() as { access_token: string; refresh_token?: string; error?: string };
     const category = ['invalid_grant', 'invalid_request', 'invalid_target', 'invalid_scope', 'access_denied'].includes(body.error ?? '')
@@ -329,6 +330,15 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
       && p['site_id'] === sites[i] && p['grant_id'] === grants[i] && p['client_id'] === clientId
       && p.aud === resources[i] && typeof p['scope'] === 'string'
       && p['scope'].split(' ').sort().join(' ') === [...permissions].sort().join(' '), true, 'exact_own_token_binding');
+    if (publishing && process.env['M3_LOOPBACK_FIXTURE'] === '1') {
+      const { seedLocalSite, usePublisher } = await import('./m3-loopback.js');
+      const target = localRef ?? await seedLocalSite({
+        tenant: accounts[0]?.homeTenantId,
+        pem: rsa.publicKey.export({ type: 'spki', format: 'pem' }),
+        jwk: { ...key.publicJwk, kid: key.kid, use: 'sig', alg: 'RS256' }
+      });
+      localRef = await usePublisher(body.access_token, target);
+    }
     return body.refresh_token;
   }
   async function ownToken(i: number) {

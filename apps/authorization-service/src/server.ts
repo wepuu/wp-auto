@@ -162,8 +162,8 @@ export interface RunningAuthorizationService {
 function interactionScopes(params: Record<string, unknown>): readonly string[] | undefined {
   if (typeof params['scope'] !== 'string') return undefined;
   const scopes = [...new Set(params['scope'].split(' ').filter((scope) => mcpScopes.has(scope)))]
-    .sort((left, right) => orderedScopes.indexOf(left as typeof mcpScopeOrder[number])
-      - orderedScopes.indexOf(right as typeof mcpScopeOrder[number]));
+    .sort((left, right) => orderedScopes.indexOf(left)
+      - orderedScopes.indexOf(right));
   return scopes.length === 0 ? undefined : scopes;
 }
 

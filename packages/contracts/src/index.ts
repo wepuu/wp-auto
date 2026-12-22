@@ -14,8 +14,8 @@ export const McpScopeSchema = z.enum([
   'mcp:publish'
 ]);
 export type McpScope = z.infer<typeof McpScopeSchema>;
-export const MCP_SCOPE_ORDER: readonly McpScope[] = McpScopeSchema.options;
-export const M2_CREATION_SCOPES = MCP_SCOPE_ORDER.filter((scope) => scope !== 'mcp:publish');
+export const MCP_SCOPE_ORDER = McpScopeSchema.options.filter((scope) => scope !== 'mcp:publish');
+export const ALL_SCOPE_ORDER: readonly McpScope[] = McpScopeSchema.options;
 
 /** Frozen Phase 2.0.5 ceiling for the connector's ordered 23-tool catalog. */
 export const MCP_ABILITY_SCOPE_POLICY = [
@@ -48,7 +48,7 @@ export const McpScopeSetSchema = z.array(McpScopeSchema).min(1).max(MCP_SCOPE_OR
   .refine((scopes) => scopes.every((scope, index) => {
     const previous = scopes[index - 1];
     return index === 0 || (previous !== undefined
-      && MCP_SCOPE_ORDER.indexOf(previous) < MCP_SCOPE_ORDER.indexOf(scope));
+      && ALL_SCOPE_ORDER.indexOf(previous) < ALL_SCOPE_ORDER.indexOf(scope));
   }), 'scope_order_invalid')
   .refine((scopes) => !scopes.includes('mcp:publish') || scopes.join(' ') === 'mcp:read mcp:publish',
     'invalid_publication_scopes');

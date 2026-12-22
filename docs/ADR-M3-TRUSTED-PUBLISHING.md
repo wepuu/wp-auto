@@ -1,6 +1,6 @@
 # M3 · WordPress 本人确认公开变更
 
-基线 a41cda4，M3-A 决策提案。仅批准本地无发布验证。连接器变更和现场部署分别等待审批。沿用 [M2 授权边界](ADR-M2-CREATION-CONSENT.md) 和 [路线图](ROADMAP.md)。
+基线 a41cda4。M3-A 后已批准 M3-B、M3-C 的连接器与 OAuth 本地变更。部署和现场发布仍需单独批准。沿用 [M2 授权边界](ADR-M2-CREATION-CONSENT.md) 和 [路线图](ROADMAP.md)。
 
 ## 授权与职责
 
@@ -18,3 +18,7 @@
 ## 验收
 
 先用 Docker 验证登录和无发布确认。经审批后开发连接器和 OAuth 支持，覆盖权限隔离、重放、撤销、版本与排期，执行本地三类真实状态变更。现场另批。M1 Site 2 下的隔离实例独立配对、独立受众、独立会话，阻断原站 Cookie 误用。仅开放必要认证和 MCP 路由，先核对匿名页面、媒体、REST、Feed、站点地图及直接源站入口均不泄露，再验证 Plus 两条确认路径和真实测试发布。失败即停并保留证据。清理本轮资源并核对原双站只读授权。
+
+## 本地候选实现边界
+
+以 [验证记录](M3_VALIDATION.md) 为准。平台 WEPUU_M3_PUBLISH_PROFILE 独立配置 issuer、clientId 和唯一 resources，专用客户端名称以 wpauto-chatgpt-publish- 开头。精确请求 openid、offline_access、mcp:read、mcp:publish，不能混合草稿写权限。仅在 WordPress local 模式显式配置 WP_AUTO_CONNECTOR_M3_CLIENT 并由管理员主动建表。现阶段只启用原站确认页，使用本地有效 Grant 与撤销记录。上文的实时授权核对及内嵌方案仍为目标。未新增 PostgreSQL 迁移。

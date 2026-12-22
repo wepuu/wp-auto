@@ -4,7 +4,7 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool, type PoolClient, type PoolConfig } from 'pg';
 import {
-  MCP_SCOPE_ORDER, M2_CREATION_SCOPES,
+  MCP_SCOPE_ORDER, ALL_SCOPE_ORDER,
   McpScopeSetSchema,
   TenantContextSchema,
   type GrantView,
@@ -1417,7 +1417,7 @@ export class PostgresOidcAdapter {
                JOIN platform.sites s ON s.tenant_id = g.tenant_id AND s.id = g.site_id
                WHERE g.id = $1 AND g.subject_id = $2 AND g.client_id = $3 AND s.resource_uri = $4
                  AND g.scopes = $5::text[] AND g.status = 'active' AND s.status = 'active'`,
-              [grantId, payload['accountId'], burst.clientId, burst.resource, M2_CREATION_SCOPES]
+              [grantId, payload['accountId'], burst.clientId, burst.resource, MCP_SCOPE_ORDER]
             );
             if (binding.rowCount === 1) limit = 20;
           }
@@ -2402,8 +2402,8 @@ export class PostgresAuthorizationGrantRepository {
     scopes: readonly string[];
   }>): Promise<AuthorizationGrantBinding | undefined> {
     const requested = [...new Set(input.scopes)].sort(
-      (left, right) => MCP_SCOPE_ORDER.indexOf(left as typeof MCP_SCOPE_ORDER[number])
-        - MCP_SCOPE_ORDER.indexOf(right as typeof MCP_SCOPE_ORDER[number])
+      (left, right) => ALL_SCOPE_ORDER.indexOf(left as typeof ALL_SCOPE_ORDER[number])
+        - ALL_SCOPE_ORDER.indexOf(right as typeof ALL_SCOPE_ORDER[number])
     );
     if (requested.length === 0) return undefined;
     return this.#database.withAuthorizationService(async (client) => {
