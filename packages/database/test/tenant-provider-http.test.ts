@@ -79,9 +79,20 @@ test('M1 simulated ChatGPT HTTPS client keeps tenant bindings on exchange, refre
 test('M1 explicit offline consent rejects unchecked approval and allows rotation only for the bound reader',
   options, (t) => exerciseClient(t, 'renewal'));
 
-async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal') {
+test('M2 creator requires consent and preserves all five scopes through rotation and revocation',
+  options, (t) => exerciseClient(t, 'creation'));
+
+test('M2 creator replay cannot issue a token and invalidates the rotated family',
+  options, (t) => exerciseClient(t, 'creation', true));
+
+async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal' | 'creation', replay = false) {
+  const creation = mode === 'creation';
+  const renewable = creation || mode === 'renewal';
+  const permissions = creation
+    ? ['mcp:read', 'mcp:content.write', 'mcp:media.write', 'mcp:taxonomy.write', 'mcp:seo.write']
+    : ['mcp:read'];
   const clientId = mode === 'native' ? 'wepuu-e2e-lifecycle'
-    : mode === 'renewal' ? 'wpauto-chatgpt-read-demo' : 'm1-simulated-web';
+    : creation ? 'wpauto-chatgpt-create-demo' : mode === 'renewal' ? 'wpauto-chatgpt-read-demo' : 'm1-simulated-web';
   const resources = mode === 'renewal'
     ? ['https://author-one.test/wp-json/wp-auto/mcp', 'https://author-two.test/wp-json/wp-auto/mcp'] : fixtureResources;
   const callback = mode === 'native' ? 'http://127.0.0.1:49152/callback'
@@ -99,6 +110,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
   const secrets = [{ version: 1, value: randomBytes(48).toString('base64url') }];
   await writeFile(authSecretsFile, JSON.stringify({ secrets }), { mode: 0o600 });
   const environment = { WEPUU_DATABASE_URL: databaseUrl, WEPUU_CONTROL_PUBLIC_ORIGIN: issuer,
+    ...(creation ? { WEPUU_M2_CREATION_PROFILE: JSON.stringify({ issuer, clientId, resources: [resources[0]] }) } : {}),
     ...(mode === 'renewal' ? { WEPUU_M1_OFFLINE_PROFILE: JSON.stringify({ issuer, clientId, resources }) } : {}),
     WEPUU_SIGNING_KEYRING_FILE: keyring, WEPUU_ACCOUNT_AUTH_SECRETS_FILE: authSecretsFile,
     WEPUU_OAUTH_ARTIFACT_KEYS_JSON: JSON.stringify([randomBytes(32).toString('base64url')]),
@@ -195,7 +207,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     const own = await controlRequest(i, `/v1/tenants/${accounts[i]?.homeTenantId}`);
     assert.equal(own.status, 200, 'own_tenant_access');
     assert.equal((await controlRequest(i, `/v1/tenants/${accounts[1 - i]?.homeTenantId}`)).status, 404, 'foreign_tenant_denied');
-    const ownGrant = await controlRequest(i, `/v1/tenants/${accounts[i]?.homeTenantId}/sites/${sites[i]}/grants`, { client_id: clientId, scopes: ['mcp:read'] });
+    const ownGrant = await controlRequest(i, `/v1/tenants/${accounts[i]?.homeTenantId}/sites/${sites[i]}/grants`, { client_id: clientId, scopes: permissions });
     assert.equal(ownGrant.status, 201, 'own_grant_begin');
     assert.equal(((await ownGrant.json()) as { grant_id?: string }).grant_id === grants[i], true);
   }
@@ -208,7 +220,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     const proof = await new CompactSign(Buffer.from(JSON.stringify({ kind: 'consent', protocol_version: '1',
       iss: new URL(resources[i] ?? '').hostname, platform_issuer: issuer, tenant_id: accounts[i]?.homeTenantId,
       site_id: sites[i], grant_id: grants[i], subject_id: accounts[i]?.accountId, client_id: clientId,
-      aud: resources[i], resource: resources[i], scope: ['mcp:read'], decision: 'approved', challenge, iat: now, exp: now + 60 })))
+      aud: resources[i], resource: resources[i], scope: permissions, decision: 'approved', challenge, iat: now, exp: now + 60 })))
       .setProtectedHeader({ alg: 'EdDSA', typ: 'wepuu-site-proof+jwt', kid: jwks[i]?.kid }).sign(pair.privateKey);
     return { proof, challenge, decision: 'approved' };
   };
@@ -221,7 +233,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
         { client_id: chosenClient, scopes: ['mcp:read'] })).status, 400, 'foreign_grant_start_denied');
     }
     assert.equal((await controlRequest(i, `/v1/tenants/${accounts[i]?.homeTenantId}/sites/${sites[other]}/grants`,
-      { client_id: clientId, scopes: ['mcp:read'] })).status, 400, 'site_substitution_denied');
+      { client_id: clientId, scopes: permissions })).status, 400, 'site_substitution_denied');
     assert.equal((await controlRequest(i, `/v1/tenants/${accounts[i]?.homeTenantId}/grants/${grants[i]}/complete`, proofs[i])).status, 204, 'own_signed_consent');
   }
 
@@ -257,9 +269,10 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     const page = await jar.request(request.path);
     const html = await page.text();
     const csrf = /name="csrf" value="([^"]+)"/u.exec(html)?.[1]; assert.ok(csrf);
-    assert.equal(html.includes('name="offline_consent"'), mode === 'renewal');
+    assert.equal(html.includes('name="offline_consent"'), renewable);
+    if (creation) assert.ok(html.includes('editing post and page drafts'));
     let response = await jar.request(request.path, new URLSearchParams({ csrf, decision: 'approve',
-      ...(mode === 'renewal' ? { offline_consent: 'yes' } : {}) }));
+      ...(renewable ? { offline_consent: 'yes' } : {}) }));
     for (let i = 0; i < 8; i++) {
       assert.equal(response.status < 500, true, 'consent_no_server_error');
       const location = response.headers.get('location'); assert.ok(location);
@@ -294,14 +307,15 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     assert.equal(verified.protectedHeader.kid === key.kid, true);
     assert.equal(p.sub === accounts[i]?.accountId && p['tenant_id'] === accounts[i]?.homeTenantId
       && p['site_id'] === sites[i] && p['grant_id'] === grants[i] && p['client_id'] === clientId
-      && p.aud === resources[i] && p['scope'] === 'mcp:read', true, 'exact_own_token_binding');
+      && p.aud === resources[i] && typeof p['scope'] === 'string'
+      && p['scope'].split(' ').sort().join(' ') === [...permissions].sort().join(' '), true, 'exact_own_token_binding');
     return body.refresh_token;
   }
   async function ownToken(i: number) {
     await checkToken(i, await exchange(i, await code(i)), false);
   }
-  if (mode === 'renewal') {
-    const scope = 'mcp:read openid offline_access';
+  if (renewable) {
+    const scope = permissions.join(' ') + ' openid offline_access';
     const foreign = await interaction(1, 0, clientId, scope, false);
     assert.ok(foreign.bootstrap);
     assert.equal((await controlRequest(1, '/v1/oauth/consent/start', { request: foreign.bootstrap })).status, 400);
@@ -328,13 +342,21 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     assert.equal((await pool.query("SELECT 1 FROM oauth.secret_artifacts WHERE model IN ('AuthorizationCode','RefreshToken')")).rowCount, 0);
     const first = await checkToken(0, await exchange(0, await code(0, scope, false)), true);
     assert.ok(first);
-    const independent = await checkToken(1, await exchange(1, await code(1, scope, false)), true);
-    assert.ok(independent);
+    const independent = creation ? undefined : await checkToken(1, await exchange(1, await code(1, scope, false)), true);
     const refresh = (token: string, site = 0) => endpoint.request('/token', new URLSearchParams({
       client_id: clientId, grant_type: 'refresh_token', refresh_token: token, resource: resources[site] ?? ''
     }));
     const rotated = await checkToken(0, await refresh(first), true);
     assert.ok(rotated && rotated !== first);
+    if (replay) {
+      for (const credential of [first, rotated]) {
+        const attempt = await refresh(credential);
+        assert.equal(attempt.status, 400);
+        const body = await attempt.json() as Record<string, unknown>;
+        assert.ok(body['error'] === 'invalid_grant' && !('access_token' in body) && !('refresh_token' in body));
+      }
+      return;
+    }
     assert.equal((await endpoint.request('/token/revocation', new URLSearchParams({
       client_id: clientId, token: rotated, token_type_hint: 'refresh_token'
     }))).status, 200);
@@ -342,6 +364,8 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     assert.equal(denied.status, 400);
     assert.equal((await denied.json() as { error?: string }).error, 'invalid_grant');
     assert.equal((await pool.query("SELECT 1 FROM platform.grants WHERE id=$1 AND status='active'", [grants[1]])).rowCount, 1);
+    if (creation) return;
+    assert.ok(independent);
     const otherRotated = await checkToken(1, await refresh(independent, 1), true);
     assert.ok(otherRotated && otherRotated !== independent);
     const wrongAudience = await refresh(otherRotated, 0);

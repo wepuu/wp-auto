@@ -15,6 +15,7 @@ import {
   normalizeAuthorizationResources,
   requireRenewalConsent,
   loadOfflineProfile,
+  loadCreationProfile,
   oauthConsentBootstrapMatches,
   oauthResumeStageDiagnostic,
   providerGrantRevocationReason,
@@ -29,6 +30,33 @@ const clientId = 'wpauto-chatgpt-read-demo';
 const client = { clientId, redirectUris: ['https://chatgpt.com/connector_platform_oauth_redirect'] };
 const config = { issuer, clientId, resources: [resource, 'https://second.test/wp-json/wp-auto/mcp'] };
 const env = { WEPUU_M1_OFFLINE_PROFILE: JSON.stringify(config) };
+
+test('M2 creator is single-site, explicit and independent of the reader', () => {
+  const id = 'wpauto-chatgpt-create-demo';
+  const clients = [client, { ...client, clientId: id }];
+  const create = { issuer, clientId: id, resources: [resource] };
+  const settings = { ...env, WEPUU_M2_CREATION_PROFILE: JSON.stringify(create) };
+  const creator = loadCreationProfile(settings, issuer, clients);
+  const reader = loadOfflineProfile(settings, issuer, clients);
+  assert.equal(loadCreationProfile(env, issuer, [client]), undefined);
+  assert.throws(() => loadCreationProfile(env, issuer, clients));
+  assert.throws(() => loadCreationProfile(settings, issuer, [client]));
+  for (const patch of [{ resources: config.resources }, { clientId }, { issuer: issuer + '/' }]) {
+    assert.throws(() => loadCreationProfile({
+      WEPUU_M2_CREATION_PROFILE: JSON.stringify({ ...create, ...patch })
+    }, issuer, clients));
+  }
+  const scope = 'openid offline_access mcp:read mcp:content.write mcp:media.write mcp:taxonomy.write mcp:seo.write';
+  const request = { client_id: id, scope, resource, response_type: 'code' };
+  for (const changes of [{ scope: scope + ' mcp:publish' }, { resource: config.resources[1] ?? '' },
+    { prompt: 'none' }, ...scope.split(' ').map((item) => ({ scope: scope.replace(item, '').trim() }))]) {
+    assert.equal(requireRenewalConsent(new URLSearchParams({ ...request, ...changes }), creator), false);
+  }
+  assert.equal(requireRenewalConsent(new URLSearchParams({ ...request, client_id: clientId }), reader), false);
+  const params = new URLSearchParams(request);
+  assert.equal(requireRenewalConsent(params, creator), true);
+  assert.equal(params.get('prompt'), 'consent');
+});
 
 test('M1 dedicated registration, issuer and exact resources must match the offline profile', () => {
   assert.equal(loadOfflineProfile({}, issuer, []), undefined);

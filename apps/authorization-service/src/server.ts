@@ -190,7 +190,9 @@ export function normalizeAuthorizationResources(authorizationUrl: URL): boolean 
 }
 
 type OfflineProfile = Readonly<{ clientId: string; resources: ReadonlySet<string> }>;
-const dedicatedClient = (id: string) => id.startsWith('wpauto-chatgpt-read-') || id === 'm1-chatgpt-renewal';
+const creationClient = (id: string) => id.startsWith('wpauto-chatgpt-create-');
+const readerClient = (id: string) => id.startsWith('wpauto-chatgpt-read-') || id === 'm1-chatgpt-renewal';
+const dedicatedClient = (id: string) => readerClient(id) || creationClient(id);
 const profileSchema = z.object({
   issuer: z.string(),
   clientId: z.string().regex(/^wpauto-chatgpt-read-[a-z0-9-]{1,64}$/u),
@@ -205,7 +207,7 @@ const profileSchema = z.object({
 
 export function loadOfflineProfile(environment: NodeJS.ProcessEnv, issuer: string,
   clients: readonly { clientId: string; redirectUris: readonly string[] }[]): OfflineProfile | undefined {
-  const dedicated = clients.filter((client) => dedicatedClient(client.clientId));
+  const dedicated = clients.filter((client) => readerClient(client.clientId));
   const raw = environment['WEPUU_M1_OFFLINE_PROFILE'];
   if (environment['WEPUU_M1_RENEWAL_ISSUER'] !== undefined || environment['WEPUU_M1_RENEWAL_RESOURCE'] !== undefined) {
     throw new Error('retired_m1_renewal_config');
@@ -224,9 +226,32 @@ export function loadOfflineProfile(environment: NodeJS.ProcessEnv, issuer: strin
   return { clientId: client.clientId, resources: new Set(parsed.data.resources) };
 }
 
-function renewalScopes(value: unknown): boolean {
+const creationSchema = profileSchema.extend({
+  clientId: z.string().regex(/^wpauto-chatgpt-create-[a-z0-9-]{1,64}$/u),
+  resources: profileSchema.shape.resources.length(1)
+}).strict();
+
+export function loadCreationProfile(environment: NodeJS.ProcessEnv, issuer: string,
+  clients: readonly { clientId: string; redirectUris: readonly string[] }[]): OfflineProfile | undefined {
+  const dedicated = clients.filter((client) => creationClient(client.clientId));
+  const raw = environment['WEPUU_M2_CREATION_PROFILE'];
+  if (raw === undefined && dedicated.length === 0) return undefined;
+  let input: unknown;
+  try { input = JSON.parse(raw ?? 'null'); } catch { throw new Error('invalid_m2_creation_profile'); }
+  const parsed = creationSchema.safeParse(input);
+  const client = dedicated[0];
+  if (!parsed.success || parsed.data.issuer !== issuer || dedicated.length !== 1
+    || client?.clientId !== parsed.data.clientId || client.redirectUris.length !== 1
+    || client.redirectUris[0] !== 'https://chatgpt.com/connector_platform_oauth_redirect') {
+    throw new Error('invalid_m2_creation_profile');
+  }
+  return { clientId: client.clientId, resources: new Set(parsed.data.resources) };
+}
+
+function renewalScopes(value: unknown, clientId: string): boolean {
+  const scopes = creationClient(clientId) ? mcpScopeOrder : ['mcp:read'];
   return typeof value === 'string'
-    && [...new Set(value.split(' ').filter(Boolean))].sort().join(' ') === 'mcp:read offline_access openid';
+    && value.split(' ').sort().join(' ') === [...scopes, 'offline_access', 'openid'].sort().join(' ');
 }
 
 // Request a real Provider interaction. Never add scopes or override a prompt preference.
@@ -235,7 +260,7 @@ export function requireRenewalConsent(params: URLSearchParams, profile: OfflineP
   if (!profile || params.get('client_id') !== profile.clientId
     || ['client_id', 'response_type', 'resource', 'scope'].some((key) => params.getAll(key).length !== 1)
     || params.get('response_type') !== 'code' || !profile.resources.has(params.get('resource') ?? '')
-    || !renewalScopes(params.get('scope')) || params.has('request') || params.has('request_uri')) return false;
+    || !renewalScopes(params.get('scope'), profile.clientId) || params.has('request') || params.has('request_uri')) return false;
   if (params.has('prompt')) return params.getAll('prompt').length === 1 && params.get('prompt') === 'consent';
   params.set('prompt', 'consent');
   return true;
@@ -533,7 +558,9 @@ export async function startAuthorizationService(
       || activeDescriptor.publicJwk.e !== lifecycle.active.publicJwk['e']) throw new Error('local_public_key_metadata_mismatch');
     const rateLimitCodec = rateLimitSubjectCodecFromEnvironment(environment);
     const clients = await new PostgresOAuthClientRepository(database).loadActivePublicClients();
-    const offlineProfile = loadOfflineProfile(environment, config.issuer, clients);
+    const reader = loadOfflineProfile(environment, config.issuer, clients);
+    const creator = loadCreationProfile(environment, config.issuer, clients);
+    const profileFor = (id: string) => creationClient(id) ? creator : reader;
     const providerRequestContext = createGrantRevocationContext();
     const authorizationGrants = new PostgresAuthorizationGrantRepository(database);
     const provider = await createAuthorizationProvider({
@@ -699,8 +726,9 @@ export async function startAuthorizationService(
         const scopes = interactionScopes(params);
         const interactionCsp = consentInteractionCsp(params['redirect_uri']);
         const renewal = clientId !== undefined && dedicatedClient(clientId);
+        const offlineProfile = profileFor(clientId ?? '');
         if (renewal && (!offlineProfile || clientId !== offlineProfile.clientId
-          || !offlineProfile.resources.has(resource ?? '') || !renewalScopes(params['scope'])
+          || !offlineProfile.resources.has(resource ?? '') || !renewalScopes(params['scope'], offlineProfile.clientId)
           || params['prompt'] !== 'consent' || details.session?.accountId !== session.accountId)) {
           writeInteractionError(response);
           return;
@@ -781,7 +809,9 @@ export async function startAuthorizationService(
           }, config.cookieKeys[0] ?? '');
           const displayResource = escapeHtml(new URL(resource).hostname);
           const scopeItems = scopes.map((scope) => `<li>${escapeHtml(scope)}</li>`).join('');
-          const offlineChoice = renewal
+          const offlineChoice = renewal && creationClient(clientId)
+            ? `<label><input type="checkbox" name="offline_consent" value="yes"> Allow ChatGPT via WPAuto to keep reading and editing post and page drafts on ${displayResource} while signed out, including creating and assigning categories and tags, uploading, importing and editing media, setting featured images and editing SEO. This does not grant publishing rights. Access can renew for up to 90 days, expires after 30 days of inactivity and can be revoked in the workspace.</label>`
+            : renewal
             ? `<label><input type="checkbox" name="offline_consent" value="yes"> Allow ChatGPT via WPAuto to keep reading ${displayResource} while I am signed out. Access can renew for up to 90 days, expires after 30 days of inactivity, and can be revoked in the workspace. This does not allow editing or publishing.</label>`
             : '';
           response.writeHead(200, {
@@ -855,7 +885,8 @@ export async function startAuthorizationService(
       if (request.method === 'GET' && path === '/auth') {
         const authorizationUrl = new URL(request.url ?? '/', config.issuer);
         if (!normalizeAuthorizationResources(authorizationUrl)
-          || !requireRenewalConsent(authorizationUrl.searchParams, offlineProfile)) {
+          || !requireRenewalConsent(authorizationUrl.searchParams,
+            profileFor(authorizationUrl.searchParams.get('client_id') ?? ''))) {
           writeInteractionError(response);
           return;
         }
