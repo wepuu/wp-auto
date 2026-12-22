@@ -1,3 +1,4 @@
+import { verifyPublisherCheck } from '@wepuu/pairing';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -264,7 +265,9 @@ export function loadPublishingProfile(environment: NodeJS.ProcessEnv, issuer: st
   if (raw === undefined && entries.length === 0) return undefined;
   const schema = profileSchema.extend({
     clientId: z.string().regex(/^wpauto-chatgpt-publish-[a-z0-9-]{1,64}$/u),
-    resources: profileSchema.shape.resources.length(1)
+    resources: z.array(z.string().refine((url) =>
+      url === 'https://m1-wp2.wpauto.cc/m3/wp-json/wp-auto/mcp'
+      || profileSchema.shape.resources.safeParse([url]).success)).length(1)
   }).strict();
   let value: unknown;
   try { value = JSON.parse(raw ?? 'null'); } catch { throw new Error('invalid_m3_profile'); }
@@ -687,6 +690,34 @@ export async function startAuthorizationService(
           'x-content-type-options': 'nosniff'
         });
         response.end(UI_STYLES);
+        return;
+      }
+      if (path === '/v1/publish/check' && publisher) {
+        response.setHeader('cache-control', 'no-store');
+        try {
+          if (request.method !== 'POST' || request.url !== path
+            || request.headers['content-type'] !== 'application/x-www-form-urlencoded') throw new Error();
+          const form = await readForm(request);
+          const proof = form.get('proof');
+          const resource = [...publisher.resources][0];
+          if (!resource || !proof || form.size !== 1) throw new Error();
+          const site = await database.withAuthorizationService(async (client) => {
+            const result = await client.query<{ site_public_jwk: unknown }>(
+              "SELECT site_public_jwk FROM platform.sites WHERE resource_uri=$1 AND status='active' LIMIT 2", [resource]);
+            return result.rows.length === 1 ? result.rows[0]?.site_public_jwk : undefined;
+          });
+          const check = await verifyPublisherCheck(proof, site, config.issuer, resource);
+          if (check.client_id !== publisher.clientId || !await new PostgresAccountRegistry(database).isActive(check.subject_id)) throw new Error();
+          const binding = await authorizationGrants.resolveExact({ subjectId: check.subject_id, resource,
+            clientId: publisher.clientId, scopes: ['mcp:read', 'mcp:publish'] });
+          if (!binding || binding.grantId !== check.grant_id || binding.siteId !== check.site_id
+            || binding.tenantId !== check.tenant_id) throw new Error();
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ active: true, challenge: check.jti }));
+        } catch {
+          response.writeHead(403);
+          response.end();
+        }
         return;
       }
       if (request.method === 'GET' && path === '/health/live') {

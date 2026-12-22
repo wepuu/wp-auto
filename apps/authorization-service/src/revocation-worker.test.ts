@@ -192,3 +192,9 @@ test('fault injection retries a transient delivery without changing the content-
   assert.deepEqual(deferred, [1]);
   assert.deepEqual(acknowledged, ['9']);
 });
+
+test('isolated M3 notices never target the root site', () => {
+  assert.equal(revocationEndpoint('https://m1-wp2.wpauto.cc/m3/wp-json/wp-auto/mcp').href,
+    'https://m1-wp2.wpauto.cc/m3/wp-json/wp-auto/v1/revocations');
+  assert.throws(() => revocationEndpoint('https://example.test/m3/wp-json/wp-auto/mcp'));
+});

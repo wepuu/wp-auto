@@ -18,7 +18,7 @@ cleanup = []
 def docker(stage, *args, data=None):
     result = subprocess.run(['docker', *args], input=data, capture_output=True, env=env)
     if stage == 'joint':
-        for match in re.findall(rb'mcp_http_[0-9]+|fixture_setup|intent_binding|mcp_result|ERR_[A-Z_]+|[a-z0-9-]+[.]ts:[0-9]+:[0-9]+|error TS[0-9]+', result.stdout + result.stderr):
+        for match in re.findall(rb'unexpected_grant_status|mcp_http_[0-9]+|fixture_setup|intent_binding|mcp_result|ERR_[A-Z_]+|[a-z0-9-]+[.]ts:[0-9]+:[0-9]+|error TS[0-9]+', result.stdout + result.stderr):
             print(match.decode())
     if result.returncode:
         sys.exit(stage + '_failed')
@@ -77,7 +77,7 @@ try:
                 ('-pg', ['-e','POSTGRES_PASSWORD','postgres:16.10-alpine']),
                 ('-node', ['-e','WEPUU_TEST_DATABASE_URL','-e','M3_LOOPBACK_FIXTURE=1',
                            '-w','/m3','node:26.11.1-bookworm-slim','sleep','1800'])]:
-                docker('start', 'run', '--pull=never','--log-driver=none','-d','--name',name+suffix,
+                docker('start'+suffix, 'run', '--pull=never','--log-driver=none','-d','--name',name+suffix,
                        '--network','container:'+container,*args)
                 cleanup.append(['rm','-fv',name+suffix])
             docker('pg', 'exec',name+'-pg','sh','-c','for i in $(seq 1 90); do pg_isready -h 127.0.0.1 -U postgres && exit 0; sleep 1; done; exit 1')

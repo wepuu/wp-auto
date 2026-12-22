@@ -11,6 +11,9 @@ import {
 export function revocationEndpoint(resource: string): URL {
   const canonical = canonicalizeResource(resource);
   const parsed = new URL(canonical);
+  if (canonical === 'https://m1-wp2.wpauto.cc/m3/wp-json/wp-auto/mcp') {
+    return new URL('v1/revocations', parsed);
+  }
   if (parsed.pathname !== '/wp-json/wp-auto/mcp') throw new Error('resource_path_not_supported');
   return new URL('/wp-json/wp-auto/v1/revocations', parsed.origin);
 }

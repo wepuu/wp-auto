@@ -332,11 +332,19 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
       && p['scope'].split(' ').sort().join(' ') === [...permissions].sort().join(' '), true, 'exact_own_token_binding');
     if (publishing && process.env['M3_LOOPBACK_FIXTURE'] === '1') {
       const { seedLocalSite, usePublisher } = await import('./m3-loopback.js');
-      const target = localRef ?? await seedLocalSite({
+      const seed = localRef ? undefined : await seedLocalSite({
+        port, subject: accounts[0]?.accountId,
         tenant: accounts[0]?.homeTenantId,
         pem: rsa.publicKey.export({ type: 'spki', format: 'pem' }),
         jwk: { ...key.publicJwk, kid: key.kid, use: 'sig', alg: 'RS256' }
       });
+      if (seed) {
+        await pool.query('UPDATE platform.sites SET site_public_jwk=$1 WHERE id=$2 AND tenant_id=$3',
+          [JSON.stringify(seed.siteKey), sites[0], accounts[0]?.homeTenantId]);
+        await (await import('./m3-loopback.js')).checkLocalSite(true);
+      }
+      const target = localRef ?? seed?.id;
+      assert.ok(target);
       localRef = await usePublisher(body.access_token, target);
     }
     return body.refresh_token;
@@ -430,6 +438,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     assert.equal(denied.status, 400);
     assert.equal((await denied.json() as { error?: string }).error, 'invalid_grant');
     assert.equal((await pool.query("SELECT 1 FROM platform.grants WHERE id=$1 AND status='active'", [grants[1]])).rowCount, 1);
+    if (localRef) await (await import('./m3-loopback.js')).checkLocalSite(false);
     if (creation) return;
     assert.ok(independent);
     const otherRotated = await checkToken(1, await refresh(independent, 1), true);

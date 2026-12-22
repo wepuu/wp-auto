@@ -4,7 +4,7 @@ import { request as httpsRequest } from 'node:https';
 import { isIP, type LookupFunction } from 'node:net';
 import { URL } from 'node:url';
 import ipaddr from 'ipaddr.js';
-import { calculateJwkThumbprint, compactVerify, decodeProtectedHeader, importJWK, type JWK } from 'jose';
+import { jwtVerify, calculateJwkThumbprint, compactVerify, decodeProtectedHeader, importJWK, type JWK } from 'jose';
 import { z } from 'zod';
 import {
   CanonicalResourceSchema,
@@ -360,7 +360,9 @@ export class HttpsSiteVerificationClient implements SiteVerificationClient {
   async verify(input: SiteVerificationRequest): Promise<VerifiedSiteProof> {
     const resource = canonicalizeResource(input.resource);
     const resourceUrl = new URL(resource);
-    const endpoint = new URL('/wp-json/wp-auto/v1/pairing/proof', resourceUrl.origin);
+    const endpoint = resource === 'https://m1-wp2.wpauto.cc/m3/wp-json/wp-auto/mcp'
+      ? new URL('v1/pairing/proof', resourceUrl)
+      : new URL('/wp-json/wp-auto/v1/pairing/proof', resourceUrl.origin);
     let addresses: readonly string[];
     try {
       addresses = await this.#resolve(resourceUrl.hostname);
@@ -678,4 +680,26 @@ export class GrantService {
     }
     return proof;
   }
+}
+
+const publishCheck = z.object({
+  iss: z.string(), aud: z.union([z.string(), z.tuple([z.string()])]),
+  iat: z.number().int(), exp: z.number().int(), jti: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+  tenant_id: z.uuid(), site_id: OpaqueIdSchema, grant_id: OpaqueIdSchema,
+  client_id: OAuthClientIdSchema, subject_id: OpaqueIdSchema, resource: CanonicalResourceSchema
+}).strict();
+
+export async function verifyPublisherCheck(proof: string, publicKey: unknown, issuer: string, resource: string) {
+  const jwk = z.object({ kty: z.literal('OKP'), crv: z.literal('Ed25519'), x: z.string(),
+    kid: OpaqueIdSchema }).parse(publicKey);
+  const key = await importJWK(jwk, 'EdDSA');
+  const { payload, protectedHeader } = await jwtVerify(proof, key, {
+    algorithms: ['EdDSA'], typ: 'wpauto-grant-check+jwt', issuer: new URL(resource).hostname,
+    audience: issuer + '/v1/publish/check', maxTokenAge: 30
+  });
+  const claims = publishCheck.parse(payload);
+  if (protectedHeader.kid !== jwk.kid || claims.resource !== resource || claims.exp - claims.iat !== 30) {
+    throw new Error('invalid_check');
+  }
+  return claims;
 }

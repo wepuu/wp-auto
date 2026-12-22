@@ -22,3 +22,9 @@
 ## 本地候选实现边界
 
 以 [验证记录](M3_VALIDATION.md) 为准。平台 WEPUU_M3_PUBLISH_PROFILE 独立配置 issuer、clientId 和唯一 resources，专用客户端名称以 wpauto-chatgpt-publish- 开头。精确请求 openid、offline_access、mcp:read、mcp:publish，不能混合草稿写权限。仅在 WordPress local 模式显式配置 WP_AUTO_CONNECTOR_M3_CLIENT 并由管理员主动建表。现阶段只启用原站确认页，使用本地有效 Grant 与撤销记录。上文的实时授权核对及内嵌方案仍为目标。未新增 PostgreSQL 迁移。
+
+## M3-D 隔离候选
+
+仅显式启用的发布客户端使用 ChatGPT 卡片。卡片只携带随机引用，站点登录、能力、版本、时间和防重放仍由 WordPress 核对。嵌入时只允许 ChatGPT 与卡片沙箱作为祖先。无法使用站点登录态时打开站点专页，禁止在卡片收集口令。每次确认在进入执行状态前，以已配对站点密钥签发 30 秒控制面证明。授权服务校验受众、签名、时效、有效账号和精确授权绑定。站点要求 HTTPS 成功且响应匹配随机挑战，异常即拒绝。该检查与本地写入之间仍有竞态窗口。已确认任务沿用断开后由原站执行的约定。
+
+仅 M1 第二站的 /m3/wp-json/wp-auto/mcp 例外采用独立配对、同意与撤销路径。保留根站行为。无平台迁移，回退先关闭临时入口和新增授权，核对无待执行任务，再还原服务与路由。禁止以关闭身份或签名核验实现回退。

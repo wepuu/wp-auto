@@ -23,7 +23,8 @@ $data=json_decode(fgets($client,16384),true,16,JSON_THROW_ON_ERROR);
 $settings=new ConnectionSettings();
 $issuer='https://auth.tenant-p3d.example.test';
 $site='site_P3D_TENANT_A';
-$kid='site_'.str_repeat('x',22);
+$identity=(new WPAuto\Connector\Pairing\SiteIdentityRepository())->get_or_create();
+$kid=$identity->kid();
 $settings->enable($issuer,$issuer,$data['tenant']);
 $settings->mark_pending();
 if (!(new RevocationStateRepository())->initialize_for_pairing($site)) exit(4);
@@ -34,5 +35,24 @@ update_option(JwksCache::OPTION_NAME,['version'=>'1','issuer'=>$issuer,'fetched_
 (new Publishing(new WPAuto\Connector\OAuth\BearerRequestContext()))->install();
 $id=wp_insert_post(['post_type'=>'post','post_status'=>'draft','post_title'=>'Local integration']);
 if (!$id) exit(6);
-fwrite($client,(string)$id);
+$listener=stream_socket_server('tcp://127.0.0.1:41894');
+fwrite($client,json_encode(['id'=>$id,'siteKey'=>$identity->public_jwk()]));
 fclose($client);
+// Only in this CLI process, route the signed check to the local test server.
+add_filter('pre_http_request',function($v,$args,$url)use($data,$issuer) {
+    if ($url!==$issuer.'/v1/publish/check') return $v;
+    $curl=curl_init('http://127.0.0.1:'.(int)$data['port'].'/v1/publish/check');
+    curl_setopt_array($curl,[CURLOPT_POSTFIELDS=>$args['body'],CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>4,
+        CURLOPT_HTTPHEADER=>['Content-Type: application/x-www-form-urlencoded']]);
+    $body=curl_exec($curl);
+    return ['response'=>['code'=>curl_getinfo($curl,CURLINFO_HTTP_CODE)],'body'=>$body];
+},10,3);
+foreach([true,false] as $expected) {
+    $peer=stream_socket_accept($listener,90);
+    if (!$peer) exit(7);
+    $binding=['site'=>$settings->load(),'client_id'=>WP_AUTO_CONNECTOR_M3_CLIENT,
+        'grant_id'=>'grant_P3D_TENANT_A','subject_id'=>$data['subject']];
+    $ok=WPAuto\Connector\PublishingCheck::active($binding);
+    fwrite($peer,$ok?'active':'denied');
+    fclose($peer);
+}

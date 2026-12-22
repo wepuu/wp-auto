@@ -130,7 +130,8 @@ const grants = platformIssuer === undefined || consentSigner === undefined || gr
       consentVersion: '1',
       idempotencyKey: input.idempotencyKey
     });
-    const consentUrl = new URL('/wp-admin/admin-post.php?action=wp_auto_connector_consent_start', new URL(site.resource).origin);
+    const base = site.resource === 'https://m1-wp2.wpauto.cc/m3/wp-json/wp-auto/mcp' ? '/m3' : '';
+    const consentUrl = new URL(base + '/wp-admin/admin-post.php?action=wp_auto_connector_consent_start', new URL(site.resource).origin);
     consentUrl.hash = new URLSearchParams({ request: started.request }).toString();
     return { grantId: started.grantId, consentUrl: consentUrl.href, expiresAt: started.expiresAt };
   },

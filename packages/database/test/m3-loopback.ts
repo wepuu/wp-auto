@@ -2,15 +2,15 @@
 import { connect } from 'node:net';
 import assert from 'node:assert/strict';
 
-export async function seedLocalSite(metadata: object): Promise<number> {
+async function fixture(port: number, metadata: object): Promise<string> {
   return new Promise((resolve, reject) => {
-    const socket = connect(41893, '127.0.0.1', () => socket.write(JSON.stringify(metadata) + '\n'));
+    const socket = connect(port, '127.0.0.1', () => { if (port === 41893) socket.write(JSON.stringify(metadata) + '\n'); });
     socket.setTimeout(10000, () => socket.destroy(new Error('fixture_timeout')));
     socket.on('error', reject);
     let data = '';
     socket.on('data', (chunk: Buffer) => { data += chunk.toString(); });
     socket.on('end', () => {
-      if (/^[1-9][0-9]*$/u.test(data)) resolve(Number(data));
+      if (data) resolve(data);
       else reject(new Error('fixture_setup'));
     });
   });
@@ -46,4 +46,15 @@ export async function usePublisher(token: string, input: number | string): Promi
   const data = (result.structuredContent ?? JSON.parse(result.content?.[0]?.text ?? '{}')) as {ref?: string;status?: string};
   assert.ok(typeof data.ref === 'string' && data.status === 'pending' && (prepare || data.ref === input), 'intent_binding');
   return data.ref;
+}
+
+export async function seedLocalSite(metadata: object) {
+  const seed = JSON.parse(await fixture(41893, metadata)) as { id: number; siteKey: object };
+  assert.ok(Number.isSafeInteger(seed.id) && seed.id > 0 && seed.siteKey);
+  return seed;
+}
+
+export async function checkLocalSite(active: boolean) {
+  const result = await fixture(41894, {});
+  assert.ok(result === (active ? 'active' : 'denied'), 'unexpected_grant_status');
 }
