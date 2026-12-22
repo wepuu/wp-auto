@@ -47,7 +47,8 @@ Separate media and SEO steps passed. Local tests reproduced an HTTP 500
 at the refresh-family limit. [The local fix](ADR-M2-CREATOR-REFRESH-BURST.md)
 returns 429 and supports an opt-in creator test budget. A 15-call MCP sequence
 passed separately. The original client failure is consistent with throttling,
-but the fixed build has not been tested in Plus.
+and a subsequent Plus combined edit passed on the fixed build. The edit used
+10 and 5 refreshes in separate minutes. Only local tests exceeded 10 in one minute.
 Revocation blocked reuse and the temporary creator setup was removed.
 The two original reader grants remain active. No publishing was tested.
 
