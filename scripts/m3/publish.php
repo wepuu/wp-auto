@@ -1,0 +1,172 @@
+<?php
+use WPAuto\Connector\Publishing;
+use WPAuto\Connector\Grants\LocalGrantRepository;
+use WPAuto\Connector\Pairing\ConnectionSettings;
+use WPAuto\Connector\OAuth\RevocationStateRepository;
+$_SERVER['HTTP_HOST']='127.0.0.1';
+require 'wp-load.php';
+function ok($value,$stage) {
+    if (!$value) { echo "M3 fail_$stage\n";exit; }
+    echo "M3 $stage\n";
+}
+function request3($url,$form=null) {
+    global $curl;
+    curl_setopt($curl,CURLOPT_URL,$url);
+    if ($form===null) curl_setopt($curl,CURLOPT_HTTPGET,true);
+    else curl_setopt($curl,CURLOPT_POSTFIELDS,http_build_query($form));
+    return curl_exec($curl);
+}
+function review3($r,$choice='approve') {
+    $html=request3($r['review_url']);
+    ok(is_string($html)&&preg_match('/name="_wpnonce" value="([^"]+)"/',$html,$matches),'form');
+    return request3($r['review_url'],['_wpnonce'=>$matches[1],'choice'=>$choice]);
+}
+function call3($i,$args) {
+    return tool3(['publish-prepare','publish-status','publish-cancel'][$i],$args);
+}
+function status3($r) {
+    return call3(1,['ref'=>$r['ref']])['status'];
+}
+function draft3() {
+    return wp_insert_post(['post_type'=>'post','post_title'=>'Demo','post_status'=>'draft','post_content'=>'First']);
+}
+function prep3($id,$op='publish',$data=[]) {
+    $r=call3(0,['id'=>$id,'operation'=>$op]+$data);
+    if (is_wp_error($r)) echo 'M3 '.sanitize_key($r->get_error_code())."\n";
+    ok(is_array($r)&&isset($r['review_url']),'prepare');
+    return $r;
+}
+set_exception_handler(function($e){echo "M3 exception_".sanitize_key(basename($e->getFile(),'.php'))."_".$e->getLine()."\n";});
+wp_set_current_user(1);
+update_option('permalink_structure','/%postname%/');
+$GLOBALS['wp_rewrite']->init();
+$settings=new ConnectionSettings();
+$site='site_M3local0001';
+$kid='site_'.str_repeat('x',22);
+$grant='grant_M3local001';
+$settings->enable('https://auth.example.test','https://auth.example.test','12345678-1234-4123-8123-123456789abc');
+$settings->mark_pending();
+ok((new RevocationStateRepository())->initialize_for_pairing($site),'revocation_init');
+$key=openssl_pkey_new(['private_key_bits'=>2048]);
+$detail=openssl_pkey_get_details($key);
+$public=$detail['key'];
+ok($settings->mark_active($site,$kid,$public,'platform_key_001'),'active');
+$g=new LocalGrantRepository();
+ok($g->activate($grant,1,$site,WP_AUTO_CONNECTOR_M3_CLIENT,Publishing::SCOPES,$settings->load()['resource'],$kid),'grant');
+$pub=new Publishing(new WPAuto\Connector\OAuth\BearerRequestContext());
+$pub->install();
+$id=draft3();
+$issuer='https://auth.example.test';
+$jwk=['kid'=>'platform_key_001','alg'=>'RS256','use'=>'sig','kty'=>'RSA',
+      'n'=>Firebase\JWT\JWT::urlsafeB64Encode($detail['rsa']['n']),
+      'e'=>Firebase\JWT\JWT::urlsafeB64Encode($detail['rsa']['e'])];
+update_option(WPAuto\Connector\OAuth\JwksCache::OPTION_NAME,
+    ['version'=>'1','issuer'=>$issuer,'fetched_at'=>time(),'keys'=>[$jwk]],false);
+$claims=['iss'=>$issuer,'aud'=>$settings->load()['resource'],'sub'=>'local_actor',
+    'tenant_id'=>$settings->load()['tenant_id'],'site_id'=>$site,'grant_id'=>$grant,
+    'client_id'=>WP_AUTO_CONNECTOR_M3_CLIENT,'scope'=>'mcp:read mcp:publish',
+    'iat'=>time(),'nbf'=>time(),'exp'=>time()+290,'jti'=>'local_token'];
+$sign=fn($c)=>Firebase\JWT\JWT::encode($c,$key,'RS256','platform_key_001',['typ'=>'at+jwt']);
+$verifier=new WPAuto\Connector\OAuth\AccessTokenVerifier();
+foreach(['site_id'=>'other_site','tenant_id'=>'other_tenant','client_id'=>'other_client','aud'=>'https://other.test/wp-json/wp-auto/mcp','scope'=>'mcp:read'] as $field=>$value) {
+    $denied=false;
+    try { $verifier->verify($sign([$field=>$value]+$claims)); } catch(RuntimeException) { $denied=true; }
+    ok($denied,'deny_'.$field);
+}
+$token=$sign($claims);
+ok($verifier->verify($token)['user_id']===1,'verified');
+ok(is_wp_error(wp_get_ability(Publishing::TOOLS[0])->execute(['id'=>$id,'operation'=>'publish'])),'direct_denied');
+function rpc3($method, $params) {
+    global $token;
+    static $session = '', $sequence = 0;
+    $request = ['jsonrpc'=>'2.0','method'=>$method,'params'=>(object)$params];
+    $notification = $method === 'notifications/initialized';
+    if (!$notification) $request['id'] = ++$sequence;
+    $headers = ['Authorization: Bearer '.$token, 'Content-Type: application/json', 'Accept: application/json, text/event-stream'];
+    if ($session !== '') {
+        $headers[] = 'Mcp-Session-Id: '.$session;
+        $headers[] = 'MCP-Protocol-Version: 2025-06-18';
+    }
+    $ch = curl_init('http://127.0.0.1/?rest_route=/wp-auto/mcp');
+    curl_setopt_array($ch, [
+        CURLOPT_POSTFIELDS => wp_json_encode($request), CURLOPT_HTTPHEADER => $headers,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 12, CURLOPT_PROXY => '',
+        CURLOPT_HEADERFUNCTION => function($ch, $line) use (&$session) {
+            if (stripos($line, 'mcp-session-id:') === 0) $session = trim(explode(':', $line, 2)[1]);
+            return strlen($line);
+        },
+    ]);
+    $raw = curl_exec($ch);
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    ok($status === 200 || ($notification && $status === 202), 'http_'.$status);
+    if ($notification) return;
+    $message = json_decode($raw, true);
+    ok(isset($message['result']) && $message['id'] === $sequence, 'rpc_'.$sequence);
+    return $message['result'];
+}
+function tool3($name, $args) {
+    static $count = 0;
+    echo 'M3 step_'.(++$count).'_'.str_replace('-', '_', $name)."\n";
+    $result = rpc3('tools/call', ['name'=>'wp-auto-'.$name, 'arguments'=>(object)$args]);
+    ok(empty($result['isError']), 'tool_'.$count);
+    $data = $result['structuredContent'] ?? json_decode($result['content'][0]['text'] ?? '', true);
+    ok(is_array($data), 'shape_'.$count);
+    return $data;
+}
+$init = rpc3('initialize', ['protocolVersion'=>'2025-06-18', 'capabilities'=>(object)[],
+    'clientInfo'=>['name'=>'m2-local','version'=>'1']]);
+ok($init['protocolVersion'] === '2025-06-18', 'protocol');
+rpc3('notifications/initialized', []);
+$curl=curl_init();
+curl_setopt_array($curl,[CURLOPT_COOKIEFILE=>'',CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>5]);
+$pw=wp_generate_password(32,false);
+wp_set_password($pw,1);
+$login=home_url('/wp-login.php');
+request3($login);
+request3($login,['log'=>'fixture','pwd'=>$pw,'testcookie'=>1]);
+ok(curl_getinfo($curl,CURLINFO_HTTP_CODE)===302,'login');
+ok((bool)$g->find_active($grant,$settings),'grant_active');
+ok(current_user_can('publish_posts')&&current_user_can('edit_post',$id),'capabilities');
+
+$r=prep3($id);
+call3(2,['ref'=>$r['ref']]);
+ok(status3($r)==='cancelled','cancel');
+$r=prep3($id);
+update_post_meta($id,'rank_math_title','Changed');
+review3($r);
+ok(status3($r)==='paused','stale');
+$r=prep3($id);
+$old=request3($r['review_url']);
+review3($r);
+clean_post_cache($id);
+ok(status3($r)==='published' && get_post_status($id)==='publish','publish');
+preg_match('/name="_wpnonce" value="([^"]+)"/',$old,$matches);
+request3($r['review_url'],['_wpnonce'=>$matches[1],'choice'=>'approve']);
+ok(status3($r)==='published','replay');
+$r=prep3($id,'update',['title'=>'Revised','content'=>'Second']);
+ok(get_post_status($id)==='publish'&&get_post_field('post_title',$id)==='Demo','original');
+review3($r);
+clean_post_cache($id);
+ok(status3($r)==='published'&&get_post_field('post_title',$id)==='Revised'&&get_post_field('post_content',$id)==='Second','update');
+$a=draft3();$b=draft3();$c=draft3();
+$at=time()+8;
+foreach([$a,$b] as $post) {
+    $jobs[$post]=prep3($post,'schedule',['utc'=>$at]);
+    review3($jobs[$post]);
+    ok(status3($jobs[$post])==='scheduled','schedule');
+}
+$r=prep3($c);
+wp_update_post(['ID'=>$b,'post_title'=>'Mismatch']);
+$g->revoke($grant);
+request3($r['review_url']);
+ok(curl_getinfo($curl,CURLINFO_HTTP_CODE)===403,'revoked');
+sleep(max(0,$at-time()+1));
+foreach([$a,$b] as $post) {
+    do_action('wp_auto_connector_publish_due',$jobs[$post]['ref']);
+    do_action('wp_auto_connector_publish_due',$jobs[$post]['ref']);
+}
+clean_post_cache($a);clean_post_cache($b);
+ok(get_post_status($a)==='publish','due_after_disconnect');
+ok(get_post_status($b)==='draft'&&get_post_status($c)==='draft','changed_paused');
+echo "M3 passed\n";

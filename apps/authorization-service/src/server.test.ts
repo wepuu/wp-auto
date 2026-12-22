@@ -16,6 +16,7 @@ import {
   requireRenewalConsent,
   loadOfflineProfile,
   loadCreationProfile,
+  loadPublishingProfile,
   oauthConsentBootstrapMatches,
   oauthResumeStageDiagnostic,
   providerGrantRevocationReason,
@@ -30,6 +31,26 @@ const clientId = 'wpauto-chatgpt-read-demo';
 const client = { clientId, redirectUris: ['https://chatgpt.com/connector_platform_oauth_redirect'] };
 const config = { issuer, clientId, resources: [resource, 'https://second.test/wp-json/wp-auto/mcp'] };
 const env = { WEPUU_M1_OFFLINE_PROFILE: JSON.stringify(config) };
+
+test('M3 publisher is explicit, single-site and cannot combine draft or legacy permissions', () => {
+  const id = 'wpauto-chatgpt-publish-demo';
+  const entry = { ...client, clientId: id };
+  const value = { issuer, clientId: id, resources: [resource] };
+  const load = (input: unknown) => loadPublishingProfile(
+    { WEPUU_M3_PUBLISH_PROFILE: JSON.stringify(input) }, issuer, [entry]);
+  assert.equal(loadPublishingProfile({}, issuer, []), undefined);
+  assert.throws(() => loadPublishingProfile({}, issuer, [entry]));
+  assert.throws(() => load({ ...value, resources: config.resources }));
+  assert.throws(() => load({ ...value, refreshLimitPerMinute: 20 }));
+  const profile = load(value);
+  const scope = 'openid offline_access mcp:read mcp:publish';
+  const params = { scope, client_id: id, resource, response_type: 'code' };
+  assert.ok(requireRenewalConsent(new URLSearchParams(params), profile));
+  for (const override of [{ client_id: clientId }, { client_id: 'ordinary' }, { resource: config.resources[1] ?? '' },
+    { scope: scope + ' mcp:content.write' }, { scope: 'mcp:read mcp:publish' }, { prompt: 'none' }]) {
+    assert.equal(requireRenewalConsent(new URLSearchParams({ ...params, ...override }), profile), false);
+  }
+});
 
 test('M2 creator is single-site, explicit and independent of the reader', () => {
   const id = 'wpauto-chatgpt-create-demo';

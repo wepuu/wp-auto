@@ -124,7 +124,8 @@ export function consentInteractionCsp(redirectUri: unknown): string | undefined 
 const mcpScopeOrder = [
   'mcp:read', 'mcp:content.write', 'mcp:media.write', 'mcp:taxonomy.write', 'mcp:seo.write'
 ] as const;
-const mcpScopes = new Set<string>(mcpScopeOrder);
+const orderedScopes = [...mcpScopeOrder, 'mcp:publish'];
+const mcpScopes = new Set<string>(orderedScopes);
 const CsrfPayloadSchema = z.object({
   uid: z.string().min(8).max(256),
   accountId: z.string().min(8).max(128),
@@ -161,8 +162,8 @@ export interface RunningAuthorizationService {
 function interactionScopes(params: Record<string, unknown>): readonly string[] | undefined {
   if (typeof params['scope'] !== 'string') return undefined;
   const scopes = [...new Set(params['scope'].split(' ').filter((scope) => mcpScopes.has(scope)))]
-    .sort((left, right) => mcpScopeOrder.indexOf(left as typeof mcpScopeOrder[number])
-      - mcpScopeOrder.indexOf(right as typeof mcpScopeOrder[number]));
+    .sort((left, right) => orderedScopes.indexOf(left as typeof mcpScopeOrder[number])
+      - orderedScopes.indexOf(right as typeof mcpScopeOrder[number]));
   return scopes.length === 0 ? undefined : scopes;
 }
 
@@ -193,7 +194,8 @@ export function normalizeAuthorizationResources(authorizationUrl: URL): boolean 
 type OfflineProfile = Readonly<{ clientId: string; resources: ReadonlySet<string> }>;
 const creationClient = (id: string) => id.startsWith('wpauto-chatgpt-create-');
 const readerClient = (id: string) => id.startsWith('wpauto-chatgpt-read-') || id === 'm1-chatgpt-renewal';
-const dedicatedClient = (id: string) => readerClient(id) || creationClient(id);
+const publisherClient = (id: string) => id.startsWith('wpauto-chatgpt-publish-');
+const dedicatedClient = (id: string) => publisherClient(id) || readerClient(id) || creationClient(id);
 const profileSchema = z.object({
   issuer: z.string(),
   clientId: z.string().regex(/^wpauto-chatgpt-read-[a-z0-9-]{1,64}$/u),
@@ -255,15 +257,38 @@ export function loadCreationProfile(environment: NodeJS.ProcessEnv, issuer: stri
   };
 }
 
+export function loadPublishingProfile(environment: NodeJS.ProcessEnv, issuer: string,
+  clients: readonly { clientId: string; redirectUris: readonly string[] }[]): OfflineProfile | undefined {
+  const entries = clients.filter(({ clientId }) => publisherClient(clientId));
+  const raw = environment['WEPUU_M3_PUBLISH_PROFILE'];
+  if (raw === undefined && entries.length === 0) return undefined;
+  const schema = profileSchema.extend({
+    clientId: z.string().regex(/^wpauto-chatgpt-publish-[a-z0-9-]{1,64}$/u),
+    resources: profileSchema.shape.resources.length(1)
+  }).strict();
+  let value: unknown;
+  try { value = JSON.parse(raw ?? 'null'); } catch { throw new Error('invalid_m3_profile'); }
+  const data = schema.safeParse(value);
+  const client = entries[0];
+  if (!data.success || data.data.issuer !== issuer || entries.length !== 1
+    || client?.clientId !== data.data.clientId || client.redirectUris.length !== 1
+    || client.redirectUris[0] !== 'https://chatgpt.com/connector_platform_oauth_redirect') {
+    throw new Error('invalid_m3_profile');
+  }
+  return { clientId: client.clientId, resources: new Set(data.data.resources) };
+}
+
 function renewalScopes(value: unknown, clientId: string): boolean {
-  const scopes = creationClient(clientId) ? mcpScopeOrder : ['mcp:read'];
+  const scopes = publisherClient(clientId) ? ['mcp:read', 'mcp:publish'] : creationClient(clientId) ? mcpScopeOrder : ['mcp:read'];
   return typeof value === 'string'
     && value.split(' ').sort().join(' ') === [...scopes, 'offline_access', 'openid'].sort().join(' ');
 }
 
 // Request a real Provider interaction. Never add scopes or override a prompt preference.
 export function requireRenewalConsent(params: URLSearchParams, profile: OfflineProfile | undefined): boolean {
-  if (!params.getAll('client_id').some(dedicatedClient)) return true;
+  if (!params.getAll('client_id').some(dedicatedClient)) {
+    return !params.getAll('scope').some((value) => value.split(/\s+/u).includes('mcp:publish'));
+  }
   if (!profile || params.get('client_id') !== profile.clientId
     || ['client_id', 'response_type', 'resource', 'scope'].some((key) => params.getAll(key).length !== 1)
     || params.get('response_type') !== 'code' || !profile.resources.has(params.get('resource') ?? '')
@@ -567,7 +592,9 @@ export async function startAuthorizationService(
     const clients = await new PostgresOAuthClientRepository(database).loadActivePublicClients();
     const reader = loadOfflineProfile(environment, config.issuer, clients);
     const creator = loadCreationProfile(environment, config.issuer, clients);
-    const profileFor = (id: string) => creationClient(id) ? creator : reader;
+    const publisher = loadPublishingProfile(environment, config.issuer, clients);
+    const registry = new PostgresResourceRegistry(database);
+    const profileFor = (id: string) => publisherClient(id) ? publisher : creationClient(id) ? creator : reader;
     const providerRequestContext = createGrantRevocationContext();
     const authorizationGrants = new PostgresAuthorizationGrantRepository(database);
     const provider = await createAuthorizationProvider({
@@ -582,7 +609,13 @@ export async function startAuthorizationService(
         providerRequestContext.resolve,
         creator?.burstResource ? { clientId: creator.clientId, resource: creator.burstResource } : undefined
       ),
-      resourceRegistry: new PostgresResourceRegistry(database),
+      resourceRegistry: {
+        async resolve(resource) {
+          const policy = await registry.resolve(resource);
+          return policy && publisher?.resources.has(resource)
+            ? { resource, scopes: [...policy.scopes, 'mcp:publish'] } : policy;
+        }
+      },
       grantClaimsResolver: new PostgresGrantClaimsResolver(database),
       accountRegistry: new PostgresAccountRegistry(database),
       resourceGrantResolver: authorizationGrants,
@@ -742,6 +775,10 @@ export async function startAuthorizationService(
         const interactionCsp = consentInteractionCsp(params['redirect_uri']);
         const renewal = clientId !== undefined && dedicatedClient(clientId);
         const offlineProfile = profileFor(clientId ?? '');
+        if (scopes?.includes('mcp:publish') && clientId !== publisher?.clientId) {
+          writeInteractionError(response);
+          return;
+        }
         if (renewal && (!offlineProfile || clientId !== offlineProfile.clientId
           || !offlineProfile.resources.has(resource ?? '') || !renewalScopes(params['scope'], offlineProfile.clientId)
           || params['prompt'] !== 'consent' || details.session?.accountId !== session.accountId)) {
@@ -824,7 +861,9 @@ export async function startAuthorizationService(
           }, config.cookieKeys[0] ?? '');
           const displayResource = escapeHtml(new URL(resource).hostname);
           const scopeItems = scopes.map((scope) => `<li>${escapeHtml(scope)}</li>`).join('');
-          const offlineChoice = renewal && creationClient(clientId)
+          const offlineChoice = renewal && publisherClient(clientId)
+            ? `<label><input type="checkbox" name="offline_consent" value="yes"> Allow reading and preparing publication requests on ${displayResource} while signed out. Each publication, schedule or live update requires your separate WordPress confirmation. Access renews for up to 90 days with a 30 day inactivity limit. Disconnecting preserves accepted schedules.</label>`
+            : renewal && creationClient(clientId)
             ? `<label><input type="checkbox" name="offline_consent" value="yes"> Allow ChatGPT via WPAuto to keep reading and editing post and page drafts on ${displayResource} while signed out, including creating and assigning categories and tags, uploading, importing and editing media, setting featured images and editing SEO. This does not grant publishing rights. Access can renew for up to 90 days, expires after 30 days of inactivity and can be revoked in the workspace.</label>`
             : renewal
             ? `<label><input type="checkbox" name="offline_consent" value="yes"> Allow ChatGPT via WPAuto to keep reading ${displayResource} while I am signed out. Access can renew for up to 90 days, expires after 30 days of inactivity, and can be revoked in the workspace. This does not allow editing or publishing.</label>`

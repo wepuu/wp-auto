@@ -9,7 +9,8 @@ export const OAuthScopeSchema = z.enum([
   'mcp:content.write',
   'mcp:media.write',
   'mcp:taxonomy.write',
-  'mcp:seo.write'
+  'mcp:seo.write',
+  'mcp:publish'
 ]);
 
 // oidc-provider treats every top-level configured scope as an OIDC scope when
@@ -82,7 +83,7 @@ export interface ResourceGrantResolver {
 }
 
 export type ResourceGrantLoader = NonNullable<Configuration['loadExistingGrant']>;
-const mcpScopes = ['mcp:read', 'mcp:content.write', 'mcp:media.write', 'mcp:taxonomy.write', 'mcp:seo.write'] as const;
+const mcpScopes = ['mcp:read', 'mcp:content.write', 'mcp:media.write', 'mcp:taxonomy.write', 'mcp:seo.write', 'mcp:publish'] as const;
 function scopeSet(value: readonly string[]): string { return [...new Set(value)].sort().join(' '); }
 
 /** Select by authoritative resource binding, never by the Session's last Client Grant. */

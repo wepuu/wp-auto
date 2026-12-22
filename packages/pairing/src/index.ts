@@ -597,6 +597,9 @@ export class GrantService {
     idempotencyKey: string;
   }): Promise<{ readonly grantId: string; readonly request: string; readonly challenge: string; readonly expiresAt: Date }> {
     const scopes = McpScopeSetSchema.parse(input.scopes);
+    if (scopes.includes('mcp:publish') !== /^wpauto-chatgpt-publish-[a-z0-9-]{1,64}$/u.test(input.clientId)) {
+      throw new Error('invalid_publish_client');
+    }
     const resource = canonicalizeResource(input.resource);
     const immutableInput = {
       tenantId: input.tenantId, siteId: input.siteId, subjectId: input.subjectId,

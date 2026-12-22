@@ -94,15 +94,19 @@ test('M2 burst does not raise the reader limit alongside an enabled creator',
 test('M2 burst opt-in allows twenty and still enforces rotation',
   options, (t) => exerciseClient(t, 'creation', false, 20));
 
-async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal' | 'creation', replay = false,
+test('M3 isolated publishing requires consent, rotates and revokes',
+  options, (t) => exerciseClient(t, 'publication'));
+
+async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal' | 'creation' | 'publication', replay = false,
   burst?: 10 | 20) {
-  const creation = mode === 'creation';
+  const publishing = mode === 'publication';
+  const creation = publishing || mode === 'creation';
   const renewable = creation || mode === 'renewal';
-  const permissions = creation
+  const permissions = publishing ? ['mcp:read', 'mcp:publish'] : creation
     ? ['mcp:read', 'mcp:content.write', 'mcp:media.write', 'mcp:taxonomy.write', 'mcp:seo.write']
     : ['mcp:read'];
   const clientId = mode === 'native' ? 'wepuu-e2e-lifecycle'
-    : creation ? 'wpauto-chatgpt-create-demo' : mode === 'renewal' ? 'wpauto-chatgpt-read-demo' : 'm1-simulated-web';
+    : publishing ? 'wpauto-chatgpt-publish-demo' : creation ? 'wpauto-chatgpt-create-demo' : mode === 'renewal' ? 'wpauto-chatgpt-read-demo' : 'm1-simulated-web';
   const concurrentCreator = mode === 'renewal' && burst === 10;
   const resources = mode === 'renewal'
     ? ['https://author-one.test/wp-json/wp-auto/mcp', 'https://author-two.test/wp-json/wp-auto/mcp'] : fixtureResources;
@@ -121,7 +125,8 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
   const secrets = [{ version: 1, value: randomBytes(48).toString('base64url') }];
   await writeFile(authSecretsFile, JSON.stringify({ secrets }), { mode: 0o600 });
   const environment = { WEPUU_DATABASE_URL: databaseUrl, WEPUU_CONTROL_PUBLIC_ORIGIN: issuer,
-    ...(creation || concurrentCreator ? { WEPUU_M2_CREATION_PROFILE: JSON.stringify({
+    ...(publishing ? { WEPUU_M3_PUBLISH_PROFILE: JSON.stringify({ issuer, clientId, resources: [resources[0]] }) }
+      : creation || concurrentCreator ? { WEPUU_M2_CREATION_PROFILE: JSON.stringify({
       issuer, clientId: concurrentCreator ? 'wpauto-chatgpt-create-demo' : clientId,
       resources: [resources[0]], ...(burst === 20 || concurrentCreator ? { refreshLimitPerMinute: 20 } : {})
     }) } : {}),
@@ -285,7 +290,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
     const html = await page.text();
     const csrf = /name="csrf" value="([^"]+)"/u.exec(html)?.[1]; assert.ok(csrf);
     assert.equal(html.includes('name="offline_consent"'), renewable);
-    if (creation) assert.ok(html.includes('editing post and page drafts'));
+    if (creation) assert.ok(html.includes(publishing ? 'separate WordPress confirmation' : 'editing post and page drafts'));
     let response = await jar.request(request.path, new URLSearchParams({ csrf, decision: 'approve',
       ...(renewable ? { offline_consent: 'yes' } : {}) }));
     for (let i = 0; i < 8; i++) {

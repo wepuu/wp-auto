@@ -4,7 +4,7 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool, type PoolClient, type PoolConfig } from 'pg';
 import {
-  MCP_SCOPE_ORDER,
+  MCP_SCOPE_ORDER, M2_CREATION_SCOPES,
   McpScopeSetSchema,
   TenantContextSchema,
   type GrantView,
@@ -1417,7 +1417,7 @@ export class PostgresOidcAdapter {
                JOIN platform.sites s ON s.tenant_id = g.tenant_id AND s.id = g.site_id
                WHERE g.id = $1 AND g.subject_id = $2 AND g.client_id = $3 AND s.resource_uri = $4
                  AND g.scopes = $5::text[] AND g.status = 'active' AND s.status = 'active'`,
-              [grantId, payload['accountId'], burst.clientId, burst.resource, MCP_SCOPE_ORDER]
+              [grantId, payload['accountId'], burst.clientId, burst.resource, M2_CREATION_SCOPES]
             );
             if (binding.rowCount === 1) limit = 20;
           }
