@@ -50,8 +50,6 @@ with TemporaryDirectory() as tmp:
                'for i in $(seq 1 60); do test -s wp-config.php && exit 0; sleep 1; done; exit 1')
         for stage in ['setup', 'draft', 'enrich']:
             source = Path(__file__).with_name(stage + '.php')
-            if not source.exists() and stage == 'enrich':
-                continue
             out = docker(stage, 'exec', '-i', '-u', 'www-data', name + '-wp', 'php',
                          data=source.read_bytes())
             for line in re.findall(rb'M2 [a-z0-9_]{1,64}\n', out):
