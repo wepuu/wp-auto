@@ -43,7 +43,11 @@ Directory eligibility and unrelated public domains remain open.
 [The M2 trial](M2_VALIDATION.md) verified cross-chat draft editing after
 natural token expiry, categories, tags, an existing featured image, a prompt
 and Rank Math fields on one site. The combined edit stopped after taxonomy.
-Separate media and SEO steps passed. The original failure remains unexplained.
+Separate media and SEO steps passed. Local tests reproduced an HTTP 500
+at the refresh-family limit. [The local fix](ADR-M2-CREATOR-REFRESH-BURST.md)
+returns 429 and supports an opt-in creator test budget. A 15-call MCP sequence
+passed separately. The original client failure is consistent with throttling,
+but the fixed build has not been tested in Plus.
 Revocation blocked reuse and the temporary creator setup was removed.
 The two original reader grants remain active. No publishing was tested.
 

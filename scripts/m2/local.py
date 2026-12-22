@@ -1,15 +1,18 @@
-"""Disposable offline WordPress test. Pass frozen plugin directory and Rank Math zip."""
+"""Disposable offline WordPress test. Pass plugin directory, Rank Math zip and optional --combined."""
 import hashlib
 import os
+import re
 import secrets
 import subprocess
 import sys
-import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-plugin, rank = (Path(p).resolve(strict=True) for p in sys.argv[1:])
+combined = sys.argv[3:] == ['--combined']
+if not combined and len(sys.argv) != 3:
+    sys.exit('usage: local.py PLUGIN RANK_ZIP [--combined]')
+plugin, rank = (Path(p).resolve(strict=True) for p in sys.argv[1:3])
 if hashlib.sha256(rank.read_bytes()).hexdigest() != '06b7b30b0d7f350fae929519c9c5265488c7b1f24ebe5650988de90975a1e73f':
     sys.exit('rank_hash_mismatch')
 name = 'wpauto-m2-' + secrets.token_hex(6)
@@ -39,7 +42,8 @@ with TemporaryDirectory() as tmp:
                     '-e', 'WORDPRESS_DB_PASSWORD', '-e', 'WORDPRESS_DB_NAME=wordpress',
                     '-v', f'{plugin}:/var/www/html/wp-content/plugins/wepuu-auto-connector:ro',
                     '-v', f'{tmp}/seo-by-rank-math:/var/www/html/wp-content/plugins/seo-by-rank-math:ro',
-                    'wordpress:php8.4'])]:
+                    *(['-e', "WORDPRESS_CONFIG_EXTRA=define('WP_ENVIRONMENT_TYPE', 'local');"] if combined else []),
+                    'wordpress:6.9.4-php8.3-apache' if combined else 'wordpress:php8.4'])]:
             container = name + '-' + role
             docker(role, 'run', '--pull=never', '-d', '--name', container, '--network', name,
                    '--network-alias', role, *args)
@@ -48,7 +52,7 @@ with TemporaryDirectory() as tmp:
                'for i in $(seq 1 90); do healthcheck.sh --connect --innodb_initialized && exit 0; sleep 1; done; exit 1')
         docker('core', 'exec', name + '-wp', 'sh', '-c',
                'for i in $(seq 1 60); do test -s wp-config.php && exit 0; sleep 1; done; exit 1')
-        for stage in ['setup', 'draft', 'enrich']:
+        for stage in ['setup', 'draft', 'combined' if combined else 'enrich']:
             source = Path(__file__).with_name(stage + '.php')
             out = docker(stage, 'exec', '-i', '-u', 'www-data', name + '-wp', 'php',
                          data=source.read_bytes())
