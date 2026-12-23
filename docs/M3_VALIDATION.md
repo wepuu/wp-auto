@@ -89,3 +89,9 @@ VPS Python 用户代理探测各路径均为 403，无法据此判定隔离。�
 站点收到预览请求后重定向到隐藏的 admin.php 确认页。隔离入口仅配置了 admin-post.php，通用拒绝规则返回 404。平台只有一条待处理申请，未变为有效授权，草稿发布次数为零。确认旧申请过期后，按单独批准追加 scripts/m3/consent-page.nginx.inc，临时 wp2.inc 的 SHA-256 从 dc30ab9df17d5edf3f5e44ffcef20bdc0c3548035f4a881f2cd85e57e6a659ad 变为 12994186630d34a32b384aab7ad8f856dd38c5dcb9d93d2b25ba5e12c2faf5ba。
 
 仅允许 GET、精确路径、固定页面名和 43 位 Base64url 字符。身份、临时记录、用户绑定、时效与 POST nonce 仍由 WordPress 校验。未使用用户的旧链接。源站空参数、其他页面、长度错误、额外参数及 POST 都为 404。虚构格式正确的匿名 GET 在源站和公网均为 302，未跟随跳转。公网通用后台、文章列表及测试文章仍为 404。原双站只读授权各一条。尚待用户从 Plus 完成新的授权。
+
+### M3-D 重新授权在建立申请时停止
+
+Plus 返回 Authorization setup failed。数据库窗口内 grants_one_live_consent_idx 唯一冲突计数为 1。旧申请虽已超过 consent_expires_at，状态仍为 pending。004 的部分唯一索引按租户、站点、主体、客户端和存续状态约束，时间到期不会释放名额。临时确认页的 GET 白名单修正不处理数据库中的遗留申请。
+
+经单独批准，在事务内锁定唯一匹配的过期 pending 记录，核对 M3 完整资源、客户端、精确权限、租户主体和原双站绑定，使用 wepuu_control 上下文调用 oauth.revoke_grant_with_event。状态变为 revoked，保留原记录，签名通知首次投递成功。原两个站点各有一条有效只读授权。未迁移数据库或改变全局授权逻辑。后续需在项目层验证过期申请回收、并发创建、幂等重放及跨租户隔离，避免依赖现场手工回收。
