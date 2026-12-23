@@ -1,0 +1,15 @@
+* { box-sizing: border-box }
+html { background: #f1f5f9; color: #172b40; font: 16px/1.55 system-ui, sans-serif }
+body { max-width: 44rem; margin: clamp(12px,5vw,52px) auto; padding: clamp(16px,5vw,36px); background: white; border: 1px solid #d6e0ea; border-radius: 16px; box-shadow: 0 6px 26px #14354c0d; overflow-wrap: anywhere }
+body::before { content: "WPAuto  /  M3"; display: block; font-weight: 700; color: #075985; margin-bottom: 16px }
+h1 { font-size: 1rem; background: #eff6ff; color: #1e40af; display: inline-block; margin: 0; padding: 4px 12px; border-radius: 24px }
+h2 { font-size: 1.4rem; line-height: 1.35; margin: 12px 0 }
+h3, h4 { margin: 20px 0 4px; color: #40566b; font-size: .93rem }
+p { color: #465b71; margin: 6px 0 }
+div:empty::after { content: "-"; color: #64748b }
+form { margin-top: 28px; padding-top: 16px; border-top: 1px solid #d6e0ea; display: flex; gap: 12px; flex-wrap: wrap }
+button { cursor: pointer; font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 8px; background: #075985; border: 1px solid #075985; color: #fff }
+button[value=cancel] { background: #fff; color: #234; border-color: #b3c3d3 }
+button:hover { filter: brightness(.93) }
+button:focus-visible { outline: 3px solid #0284c7; outline-offset: 3px }
+@media(max-width: 46rem) { body { margin: 10px } button { width: 100% } }
