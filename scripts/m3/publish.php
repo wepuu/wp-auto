@@ -109,7 +109,13 @@ function tool3($name, $args) {
     static $count = 0;
     echo 'M3 step_'.(++$count).'_'.str_replace('-', '_', $name)."\n";
     $result = rpc3('tools/call', ['name'=>'wp-auto-'.$name, 'arguments'=>(object)$args]);
-    if($name==='publish-prepare')ok(isset($result['_meta']['ref']),'widget_ref');
+    if($name==='publish-prepare'){
+        global $cards;
+        $meta=$result['_meta']??[];
+        ok(isset($meta['ref'],$meta['proof'],$meta['before']['modified']) && strlen($meta['proof'])===48,'widget_ref');
+        $cards[$meta['ref']]=$meta;
+        ok(!str_contains(wp_json_encode(array_diff_key($result,['_meta'=>1])),$meta['proof']),'no_model_proof');
+    }
     ok(empty($result['isError']), 'tool_'.$count);
     $data = $result['structuredContent'] ?? json_decode($result['content'][0]['text'] ?? '', true);
     ok(is_array($data), 'shape_'.$count);
@@ -135,7 +141,54 @@ $prepare=array_values(array_filter($list['tools'],fn($t)=>$t['name']==='wp-auto-
 ok(isset($prepare[0]['_meta']['ui']['resourceUri']),'ui_descriptor');
 $uri=$prepare[0]['_meta']['ui']['resourceUri'];
 $widget=rpc3('resources/read',['uri'=>$uri]);
-ok(str_contains($widget['contents'][0]['text'],'embedded=1'),'widget');
+ok(str_contains($widget['contents'][0]['text'],'wp-auto-publish-confirm'),'widget');
+function denied3($bearer) {
+    $ch=curl_init('http://127.0.0.1/?rest_route=/wp-auto/mcp');
+    curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_HEADER=>true,CURLOPT_TIMEOUT=>6,
+        CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.$bearer],
+        CURLOPT_POSTFIELDS=>wp_json_encode(['jsonrpc'=>'2.0','id'=>81,'method'=>'tools/call','params'=>['name'=>'wp-auto-posts-search','arguments'=>['secret'=>'never_echo']]])]);
+    $raw=curl_exec($ch);
+    $body=json_decode(substr($raw,curl_getinfo($ch,CURLINFO_HEADER_SIZE)),true);
+    $challenge=$body['result']['_meta']['mcp/www_authenticate'][0]??'';
+    ok(curl_getinfo($ch,CURLINFO_HTTP_CODE)===401 && ($body['id']??null)===81 && $body['result']['isError']===true
+       && str_contains($challenge,'error="invalid_token"') && str_contains($challenge,'error_description=')
+       && stripos($raw,'WWW-Authenticate: '.$challenge)!==false && !str_contains($raw,'never_echo')
+       && !str_contains($raw,$bearer),'reconnect_error');
+}
+ok(($prepare[0]['securitySchemes'][0]['scopes']??[])===Publishing::SCOPES,'publish_oauth');
+$search=array_values(array_filter($list['tools'],fn($t)=>$t['name']==='wp-auto-posts-search'));
+ok(($search[0]['_meta']['securitySchemes'][0]['scopes']??[])===Publishing::SCOPES,'search_oauth');
+denied3('invalid.mock.token');
+$confirm=array_values(array_filter($list['tools'],fn($t)=>$t['name']==='wp-auto-publish-confirm'));
+ok(($confirm[0]['_meta']['ui']['visibility']??[])===['app'] && $confirm[0]['_meta']['openai/visibility']==='private','ui_only');
+function confirm3($r,$proof,$expect=false){
+    $result=rpc3('tools/call',['name'=>'wp-auto-publish-confirm','arguments'=>['ref'=>$r['ref'],'proof'=>$proof]]);
+    if(!$expect){ok(!empty($result['isError']),'card_denied');return;}
+    ok(empty($result['isError']) && !str_contains(wp_json_encode($result),$proof),'card_accept');
+}
+$tamper=prep3(draft3(),'schedule',['utc'=>time()+3600]);
+$wpdb->query($wpdb->prepare("UPDATE {$wpdb->prefix}wp_auto_connector_intents SET payload=JSON_SET(payload,'$.at',%d) WHERE ref=%s",time()+7200,$tamper['ref']));
+confirm3($tamper,$cards[$tamper['ref']]['proof']);
+ok(status3($tamper)==='pending','changed_schedule_denied');
+call3(2,['ref'=>$tamper['ref']]);
+$cardPost=draft3();
+$card=prep3($cardPost);
+$other=prep3(draft3());
+$proof=$cards[$card['ref']]['proof'];
+ok(status3($card)==='pending' && get_post_status($cardPost)==='draft','preview_only');
+confirm3($other,$proof);
+confirm3($card,wp_generate_password(48,false));
+confirm3($card,$proof,true);
+confirm3($card,$proof);
+ok(status3($card)==='published' && status3($other)==='pending','card_once');
+ok((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta WHERE post_id=%d AND meta_key='m3_count'",$cardPost))===1,'card_single_transition');
+call3(2,['ref'=>$other['ref']]);
+confirm3($other,$cards[$other['ref']]['proof']);
+$changed=draft3();
+$test=prep3($changed);
+update_post_meta($changed,'rank_math_title','changed');
+confirm3($test,$cards[$test['ref']]['proof']);
+ok(status3($test)==='paused' && get_post_status($changed)==='draft','card_stale');
 $r=prep3($id);
 $guest=curl_init($r['review_url'].'&embedded=1');
 curl_setopt_array($guest,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>4,CURLOPT_HEADER=>true]);
@@ -217,6 +270,7 @@ ok((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta WHER
 $expired=prep3(draft3());
 $tbl=$wpdb->prefix.'wp_auto_connector_intents';
 $wpdb->query($wpdb->prepare("UPDATE $tbl SET payload=JSON_SET(payload,'$.expires',0) WHERE ref=%s",$expired['ref']));
+confirm3($expired,$cards[$expired['ref']]['proof']);
 $expiredHtml=request3($expired['review_url'].'&embedded=1');
 ok(str_contains($expiredHtml,'<h1>expired</h1>') && !str_contains($expiredHtml,'value="approve"'),'expired_form_denied');
 $zonePost=draft3();
@@ -234,7 +288,8 @@ foreach([$a,$b,$d] as $post) {
     $jobs[$post]=prep3($post,'schedule',['utc'=>$at]);
     $preview=request3($jobs[$post]['review_url'].'&embedded=1');
     ok(str_contains($preview,'Asia/Shanghai') && str_contains($preview,gmdate('Y-m-d\\TH:i:s',$at+28800).'+08:00'),'schedule_zone');
-    review3($jobs[$post]);
+    if($post===$a) confirm3($jobs[$post],$cards[$jobs[$post]['ref']]['proof'],true);
+    else review3($jobs[$post]);
     ok(status3($jobs[$post])==='scheduled','schedule');
 }
 do_action('wp_auto_connector_publish_due',$jobs[$a]['ref']);
@@ -246,6 +301,7 @@ ok(status3($jobs[$b])==='paused','early_pause');
 $g->revoke($grant);
 review3($jobs[$d],'cancel');
 ok($wpdb->get_var($wpdb->prepare("SELECT state FROM {$wpdb->prefix}wp_auto_connector_intents WHERE ref=%s",$jobs[$d]['ref']))==='cancelled','owner_cancel_disconnected');
+denied3($token);
 request3($r['review_url']);
 ok(curl_getinfo($curl,CURLINFO_HTTP_CODE)===403,'revoked');
 sleep(max(0,$at-time()+1));

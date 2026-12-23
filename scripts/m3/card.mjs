@@ -10,43 +10,53 @@ const ref = '11111111-1111-4111-8111-111111111111';
 const card = asset('review.html').replace('__BASE__', JSON.stringify(base));
 const browser = await chromium.launch({chromiumSandbox:true});
 try {
-  const page = await browser.newPage({viewport:{width:375,height:790}});
-  page.setDefaultTimeout(5000);
-  let posts = 0, reads = 0, signedIn = false;
-  await page.route('**/*', route => {
-    const request = route.request();
-    const url = request.url();
-    const html = body => route.fulfill({contentType:'text/html; charset=utf-8',body});
-    if (url === 'https://host.example.test/') return html(`<iframe style="width:340px;height:700px" src="https://widget.example.test/"></iframe>
-      <script>addEventListener('message', e => {
-        if(e.data.method==='ui/initialize')e.source.postMessage({jsonrpc:'2.0',id:1,result:{}},e.origin);
-        if(e.data.method==='ui/notifications/initialized')e.source.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:{_meta:{ref:'${ref}'}}},e.origin);
+  for(const mode of ['confirm','cancel','missing','expired','lost']){
+    const page=await browser.newPage({viewport:{width:375,height:790}});
+    page.setDefaultTimeout(4500);
+    const calls=[];
+    await page.exposeFunction('capture',(method,valid)=>calls.push({method,valid}));
+    await page.route('**/*',route=>{
+      const url=route.request().url();
+      const html=body=>route.fulfill({contentType:'text/html; charset=utf-8',body});
+      if(url==='https://widget.example.test/')return html(card);
+      if(url!=='https://host.example.test/')return route.abort();
+      return html(`<iframe style="width:340px;height:730px" src="https://widget.example.test/"></iframe>
+      <script>
+      const mode='${mode}',ref='${ref}',proof='Z'.repeat(48);
+      const meta={ref,proof:mode==='missing'?null:proof,expires:Math.floor(Date.now()/1000)+(mode==='expired'?-2:100),
+        operation:'schedule',when:'2031-01-01T12:00:00+08:00',before:{site:'https://site.example.test/m3',id:7,title:'Demo',modified:'2030-01-01',content:'<img src=x>',timezone:'Asia/Shanghai'}};
+      addEventListener('message',e=>{
+        const m=e.data, reply=data=>e.source.postMessage({jsonrpc:'2.0',...data},e.origin);
+        if(m.method==='ui/initialize')reply({id:1,result:{}});
+        if(m.method==='ui/notifications/initialized')reply({method:'ui/notifications/tool-result',params:{_meta:meta}});
+        if(m.method==='tools/call'){
+          const arg=m.params.arguments;
+          capture(m.params.name,arg.ref===ref&&(mode==='cancel'?!arg.proof:arg.proof===proof));
+          if(mode!=='lost')reply({id:m.id,result:{structuredContent:{ref,status:mode==='cancel'?'cancelled':'scheduled'}}});
+        }
       });</script>`);
-    if (url === 'https://widget.example.test/') return html(card);
-    if (url !== base + ref + '&embedded=1') return route.abort();
-    if (request.method()==='POST') {
-      posts++;
-      return html('<h1>published</h1>');
+    });
+    await page.goto('https://host.example.test/');
+    const ui=page.frameLocator('iframe');
+    await ui.locator('#open').waitFor();
+    assert.equal(await ui.locator('#open').getAttribute('href'),base+ref);
+    assert.equal(await ui.locator('iframe,input,img').count(),0);
+    assert.equal(await ui.locator('body').textContent().then(s=>s.includes('Z'.repeat(48))),false);
+    if(mode==='missing'||mode==='expired'){
+      await ui.locator('#note').filter({hasText:mode==='missing'?'专页':'过期'}).waitFor();
+      assert.equal(calls.length,0);
+    }else{
+      const action=mode==='cancel'?'cancel':'confirm';
+      const button=ui.locator('#'+action);
+      await button.evaluate(b=>b.click());
+      assert.equal(calls.length,0);
+      await button.click();
+      await ui.locator('#note').filter({hasText:mode==='lost'?'等待':mode==='cancel'?'已取消':'已排期'}).waitFor();
+      if(mode==='lost')await ui.locator('#note').filter({hasText:'勿重复'}).waitFor({timeout:18000});
+      assert.equal(await button.isDisabled(),true);
+      assert.deepEqual(calls,[{method:'wp-auto-publish-'+action,valid:true}]);
     }
-    reads++;
-    if (!signedIn) return html(`<p id="message"></p><button id="session">Check</button>
-      <script>document.requestStorageAccess=async()=>{throw Error()};${asset('review-session.js')}</script>`);
-    return html('<form method="post"><button>Confirm</button></form>');
-  });
-  await page.goto('https://host.example.test/');
-  const widget=page.frameLocator('iframe');
-  const site=widget.frameLocator('#proof');
-  await site.locator('#session').click();
-  await site.locator('#message').filter({hasText:'WordPress'}).waitFor();
-  assert.equal(await widget.locator('#open').getAttribute('href'),base+ref);
-  assert.equal(posts,0);
-  signedIn=true;
-  await widget.locator('#reload').click();
-  await site.locator('button').filter({hasText:'Confirm'}).click();
-  await site.locator('h1').waitFor();
-  await widget.locator('#reload').click();
-  await site.locator('form').waitFor();
-  assert.equal(posts,1);
-  assert.equal(reads,3);
-  console.log('card_fallback_same_ref_and_get_only_reload_ok');
+    await page.close();
+    console.log('card_'+mode+'_ok');
+  }
 } finally { await browser.close(); }
