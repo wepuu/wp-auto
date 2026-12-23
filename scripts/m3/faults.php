@@ -22,3 +22,9 @@ add_filter('pre_http_request',function($value,$args,$url) {
     $claims=json_decode(Firebase\JWT\JWT::urlsafeB64Decode(explode('.',$form['proof'])[1]),true);
     return ['response'=>['code'=>200],'body'=>wp_json_encode(['active'=>true,'challenge'=>$claims['jti']])];
 },10,3);
+
+// Simulate the public subdirectory while the test proxy strips it internally.
+add_filter('admin_url',static function($url){
+    if (isset($_GET['m3_prefix_test'])) return str_replace('/wp-admin/','/m3/wp-admin/',$url);
+    return $url;
+});

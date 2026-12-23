@@ -1808,14 +1808,21 @@ export class PostgresGrantRepository implements GrantRepository {
         `SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2, 0))`,
         [record.tenantId, record.idempotencyKey]
       );
+      const publisher = /^wpauto-chatgpt-publish-[a-z0-9-]{1,64}$/u.test(record.clientId)
+        && record.scopes.length === 2 && record.scopes.includes('mcp:publish') && record.scopes.includes('mcp:read');
+      if (publisher && (record.tenantId !== this.#context.tenantId || record.subjectId !== this.#context.accountId)) {
+        throw new Error('invalid_publish_subject');
+      }
       const existing = await client.query<{
         request_digest: Buffer;
         result_reference: string;
         created_at: Date;
+        usable: boolean;
         consent_expires_at: Date;
       }>(
         `SELECT idempotency.request_digest, idempotency.result_reference,
-                grant_record.created_at, grant_record.consent_expires_at
+                grant_record.created_at, grant_record.consent_expires_at,
+                (grant_record.status = 'pending' AND grant_record.consent_expires_at > clock_timestamp()) AS usable
          FROM platform.idempotency_records idempotency
          JOIN platform.grants grant_record
            ON grant_record.tenant_id = idempotency.tenant_id
@@ -1827,7 +1834,28 @@ export class PostgresGrantRepository implements GrantRepository {
       const prior = existing.rows[0];
       if (prior !== undefined) {
         if (!prior.request_digest.equals(Buffer.from(record.requestDigest))) throw new Error('idempotency_conflict');
+        if (publisher && !prior.usable) throw new Error('consent_no_longer_pending');
         return { id: prior.result_reference, createdAt: prior.created_at, expiresAt: prior.consent_expires_at };
+      }
+      if (publisher) {
+        // Serialize replacement for this exact live-consent key, independently of request retries.
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 303))',
+          [JSON.stringify([record.tenantId, record.siteId, record.subjectId, record.clientId])]);
+        const stale = await client.query<{ id: string }>(
+          `SELECT g.id FROM platform.grants g
+           JOIN platform.sites s ON s.tenant_id = g.tenant_id AND s.id = g.site_id
+           WHERE g.tenant_id = $1 AND g.site_id = $2 AND g.subject_id = $3 AND g.client_id = $4
+             AND s.status = 'active' AND s.resource_uri = $5 AND g.scopes = $6::text[]
+             AND g.status = 'pending' AND g.consent_expires_at <= clock_timestamp()
+             AND $7::timestamptz > clock_timestamp()
+           FOR UPDATE OF g`,
+          [record.tenantId, record.siteId, record.subjectId, record.clientId, record.resource,
+            record.scopes, record.expiresAt]
+        );
+        const old = stale.rows[0];
+        if (old && !await new GrantViewRepository().revoke(client, record.tenantId, old.id)) {
+          throw new Error('expired_consent_not_retired');
+        }
       }
       const result = await client.query(
         `INSERT INTO platform.grants

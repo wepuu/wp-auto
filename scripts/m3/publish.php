@@ -137,6 +137,22 @@ $uri=$prepare[0]['_meta']['ui']['resourceUri'];
 $widget=rpc3('resources/read',['uri'=>$uri]);
 ok(str_contains($widget['contents'][0]['text'],'embedded=1'),'widget');
 $r=prep3($id);
+$guest=curl_init($r['review_url'].'&embedded=1');
+curl_setopt_array($guest,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>4,CURLOPT_HEADER=>true]);
+$page=curl_exec($guest);
+ok(str_contains($page,'requestStorageAccess') && !str_contains($page,'name="_wpnonce"')
+    && !str_contains($page,'type="password"'),'guest_frame_no_authority');
+preg_match('~<script>(.*?)</script>~s',$page,$js);
+ok(isset($js[1]) && str_contains($page,"script-src 'sha256-".base64_encode(hash('sha256',$js[1],true))."'"),'guest_script_hash');
+curl_setopt($guest,CURLOPT_URL,$r['review_url'].'&m3_prefix_test=1&redirect_to=https://other.example.test/');
+curl_exec($guest);
+$location=curl_getinfo($guest,CURLINFO_REDIRECT_URL);
+parse_str(parse_url($location,PHP_URL_QUERY),$query);
+ok(curl_getinfo($guest,CURLINFO_HTTP_CODE)===302 && str_starts_with($location,home_url('/wp-login.php?'))
+    && ($query['redirect_to']??'')===str_replace('/wp-admin/','/m3/wp-admin/',$r['review_url']),'subdir_login_return');
+curl_setopt($guest,CURLOPT_POSTFIELDS,'choice=approve');
+curl_exec($guest);
+ok(curl_getinfo($guest,CURLINFO_HTTP_CODE)===403,'guest_post_denied');
 call3(2,['ref'=>$r['ref']]);
 ok(status3($r)==='cancelled','cancel');
 $r=prep3($id);
@@ -145,7 +161,13 @@ request3($r['review_url']);
 ok(status3($r)==='paused','stale');
 $r=prep3($id);
 $r['review_url'].='&embedded=1';
+curl_setopt($curl,CURLOPT_HEADER,true);
 $old=request3($r['review_url']);
+curl_setopt($curl,CURLOPT_HEADER,false);
+preg_match('~<style>(.*?)</style>~s',$old,$style);
+ok(isset($style[1]) && str_contains($old,"style-src 'sha256-".base64_encode(hash('sha256',$style[1],true))."'")
+    && str_contains($old,'frame-ancestors https://chatgpt.com https://*.web-sandbox.oaiusercontent.com')
+    && str_contains($old,'Confirm this public change'),'authenticated_frame_form');
 preg_match('/name="_wpnonce" value="([^"]+)"/',$old,$matches);
 $multi=curl_multi_init();
 $handles=[];
@@ -192,13 +214,32 @@ ok(curl_errno($curl)===CURLE_OPERATION_TIMEDOUT,'response_timeout');
 curl_setopt($curl,CURLOPT_TIMEOUT,5);
 ok(status3($r)==='published','timeout_readback');
 ok((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta WHERE post_id=%d AND meta_key='m3_count'",$late))===1,'timeout_once');
+$expired=prep3(draft3());
+$tbl=$wpdb->prefix.'wp_auto_connector_intents';
+$wpdb->query($wpdb->prepare("UPDATE $tbl SET payload=JSON_SET(payload,'$.expires',0) WHERE ref=%s",$expired['ref']));
+$expiredHtml=request3($expired['review_url'].'&embedded=1');
+ok(str_contains($expiredHtml,'<h1>expired</h1>') && !str_contains($expiredHtml,'value="approve"'),'expired_form_denied');
+$zonePost=draft3();
+$zoneAt=time()+5;
+$zoneJob=prep3($zonePost,'schedule',['utc'=>$zoneAt]);
+review3($zoneJob);
+ok(status3($zoneJob)==='scheduled','zone_before_change');
 $a=draft3();$b=draft3();$c=draft3();$d=draft3();
-$at=time()+8;
+update_option('timezone_string','Asia/Shanghai');
+sleep(max(0,$zoneAt-time()+1));
+do_action('wp_auto_connector_publish_due',$zoneJob['ref']);
+ok(status3($zoneJob)==='paused' && get_post_status($zonePost)==='draft','zone_changed_paused');
+$at=time()+12;
 foreach([$a,$b,$d] as $post) {
     $jobs[$post]=prep3($post,'schedule',['utc'=>$at]);
+    $preview=request3($jobs[$post]['review_url'].'&embedded=1');
+    ok(str_contains($preview,'Asia/Shanghai') && str_contains($preview,gmdate('Y-m-d\\TH:i:s',$at+28800).'+08:00'),'schedule_zone');
     review3($jobs[$post]);
     ok(status3($jobs[$post])==='scheduled','schedule');
 }
+do_action('wp_auto_connector_publish_due',$jobs[$a]['ref']);
+clean_post_cache($a);
+ok(time()<$at && get_post_status($a)==='draft','no_early_dispatch');
 $r=prep3($c);
 wp_update_post(['ID'=>$b,'post_title'=>'Mismatch']);
 ok(status3($jobs[$b])==='paused','early_pause');
@@ -222,4 +263,5 @@ foreach([$a,$b] as $post) {
 clean_post_cache($a);clean_post_cache($b);
 ok(get_post_status($a)==='publish','due_after_disconnect');
 ok(get_post_status($d)==='draft'&&get_post_status($b)==='draft'&&get_post_status($c)==='draft','changed_paused');
+ok((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta WHERE post_id=%d AND meta_key='m3_count'",$a))===1,'cron_single_effect');
 echo "M3 passed\n";

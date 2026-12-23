@@ -195,6 +195,36 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
   const begun = new Map<string, { challenge: string }>();
   const business = (context: { tenantId: string; accountId: string; correlationId: string }) => new GrantService({
     repository: new PostgresGrantRepository(database, context), signer: custody.consentRequestSigner(), platformIssuer: issuer });
+  if (publishing) {
+    const owner = accounts[0];
+    const other = accounts[1];
+    assert.ok(owner && other && sites[0] && resources[0]);
+    const context = { tenantId: owner.homeTenantId, accountId: owner.accountId, correlationId: 'm3_recovery_test' };
+    const input = { tenantId: owner.homeTenantId, subjectId: owner.accountId, siteId: sites[0], clientId,
+      scopes: ['mcp:read', 'mcp:publish'] as const, resource: resources[0], consentVersion: '1' };
+    const begin = (suffix: string) => business(context).begin({ ...input,
+      grantId: 'grant_M3_expired_' + suffix, idempotencyKey: 'idempotency_M3_expired_' + suffix });
+    const stale = await begin('old');
+    assert.equal((await begin('old')).grantId, stale.grantId);
+    await assert.rejects(begin('too_soon'));
+    const expire = async (id: string) => {
+      const result = await pool.query("UPDATE platform.grants SET consent_expires_at=now()-interval '1 second' WHERE id=$1 AND status='pending'", [id]);
+      assert.equal(result.rowCount, 1);
+    };
+    await expire(stale.grantId);
+    await assert.rejects(begin('old'), /consent_no_longer_pending/u);
+    await assert.rejects(business({ ...context, tenantId: other.homeTenantId, accountId: other.accountId }).begin({
+      ...input, grantId: 'grant_M3_wrong_owner', idempotencyKey: 'idempotency_M3_wrong_owner' }));
+    assert.equal((await pool.query("SELECT 1 FROM platform.grants WHERE id=$1 AND status='pending'", [stale.grantId])).rowCount, 1);
+    const race = await Promise.allSettled([begin('new_a'), begin('new_b')]);
+    const winners = race.filter((result) => result.status === 'fulfilled');
+    assert.equal(winners.length, 1);
+    assert.equal((await pool.query("SELECT 1 FROM platform.grants WHERE id=$1 AND status='revoked'", [stale.grantId])).rowCount, 1);
+    assert.equal((await pool.query('SELECT 1 FROM oauth.revocation_outbox WHERE grant_id=$1', [stale.grantId])).rowCount, 1);
+    const winner = winners[0];
+    assert.ok(winner);
+    await expire(winner.value.grantId);
+  }
   const control = buildControlApi({ publicOrigin: issuer,
     identityProvider: new BetterAuthAccountIdentityProvider({ auth, links }),
     store: new PostgresControlStore(database), audit: new PostgresSecurityAuditSink(database),
