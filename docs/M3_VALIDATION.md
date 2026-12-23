@@ -59,3 +59,9 @@ VPS Python 用户代理探测各路径均为 403，无法据此判定隔离。�
 用户报告工作区无法发送验证码。现场 control 仅加载基础、健康检查、双站及 M3 覆盖配置，实际为 mock 且关闭发信。已恢复原邮件、指定收件人和重复登录三层配置，保留 M3 main.js 的专属同意路径与收件人校验，未更改密钥或放宽发送范围。仅重建 control。容器健康，登录页 200，原授权服务容器未变，双站只读授权仍为两条。此项只验证配置，投递与登录须由浏览器确认。
 
 后续重建 control 时，按 compose.yml、config/health.yml、config/dual.yml、config/mail.yml、config/recipient.yml、config/repeat-login.yml、临时 M3 override 的顺序合并。清理 M3 时只移除最后一层。在重建前核对合并后的投递模式、开关、指定收件人、邮件密钥只读挂载及控制服务入口，恢复后再次核对，禁止打印环境变量或密钥内容。
+
+### M3-D 首次配对停止
+
+用户报告 Connect M3 后落到 pairing_failed 设置页。隔离入口没有开放通用设置页，因而显示 404。现场只读核对为 pending、无一次性配对记录、平台未登记隔离资源，原只读授权仍为两条。不开放设置页，不推断用户重复点击或网络重放。
+
+本地 Docker 分别用 M3_PAIR_CHECK=baseline 和 guarded 执行 scripts/m3/local.py 并传入连接器目录。真实 WordPress 登录和 nonce 表单第一次均生成目标重定向，未跟随至外部。原处理器在第二次提交时重定向 pairing_failed 并删除一次性记录。隔离站专用前置检查在管理员权限及 nonce 验证后通过唯一选项限制单次启动，重复提交返回 409，首次记录保持完全一致。两组均清理成功。该保护仅供一次性隔离站，未更改正式连接器。现场触发原因 NOT_CONFIRMED，现场恢复需另行授权。

@@ -70,6 +70,19 @@ try:
         docker('enable', 'exec', '-i', container, 'sh', '-c',
                'cat > wp-content/mu-plugins/m3-enable.php',
                data=b"<?php define('WP_AUTO_CONNECTOR_M3_CLIENT','wpauto-chatgpt-publish-demo');")
+        if os.environ.get('M3_PAIR_CHECK') in ('baseline', 'guarded'):
+            if joint:
+                sys.exit('incompatible_profiles')
+            docker('form', 'exec', '-i', container, 'sh', '-c',
+                   'cat > wp-content/mu-plugins/m3-form.php',
+                   data=b"<?php add_action('admin_post_m3_pair',static function(){wp_nonce_field('wp_auto_connector_connect_platform');exit;});")
+            if os.environ['M3_PAIR_CHECK'] == 'guarded':
+                docker('guard', 'cp', str(root / 'pair-guard.php'), container + ':/var/www/html/wp-content/mu-plugins/m3-guard.php')
+            out = docker('pair', 'exec', '-i', '-u', 'www-data', container, 'php',
+                         data=(root / 'pair-check.php').read_bytes())
+            for stage in re.findall(rb'^M3 ([a-z0-9_]{1,64})$', out, re.M):
+                print(stage.decode())
+            sys.exit(0 if out.endswith(b'M3 passed\n') else 'pair_unconfirmed')
         if joint:
             docker('seed-copy', 'cp', str(root / 'seed.php'), container + ':/tmp/m3-seed.php')
             docker('listen', 'exec', '-d', '-u', 'www-data', container, 'php', '/tmp/m3-seed.php')
