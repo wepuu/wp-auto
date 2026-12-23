@@ -75,3 +75,7 @@ VPS Python 用户代理探测各路径均为 403，无法据此判定隔离。�
 第一次点击无可见跳转，第二次被前置检查拒绝。只读核对为 pending、一次性记录存在、启动标记存在，平台登记数为零，原双站只读授权各一条，测试稿仍为草稿。防重复提交有效，首次跳转未完成。
 
 临时站点表单声明 form-action 'self'。在本地用 M3_PLAYWRIGHT_CORE 指定已安装的 playwright-core，运行 node scripts/m3/pair-redirect.mjs。在两个回环来源间使用虚构片段、登录态为空的沙箱 Chromium 和 303 响应。原策略记录 form-action 拦截，目标请求 0 次。仅额外允许目标配对路径后无拦截，目标 GET 1 次，片段没有进入 HTTP 请求。该浏览器对照解释了现场表现，未采集用户真实浏览器控制台。原 PHP 测试只核对 Location，无法证明浏览器接受跳转。未复用现场一次性参数。
+
+### M3-D 临时表单跨域跳转修正
+
+经批准，只在隔离站的 mu-plugins/guard.php 将表单目标从本站扩展到本站和精确的 https://m1-auth.wpauto.cc/v1/pairing/start。保留 default-src、frame-ancestors、管理员权限、nonce 及一次性提交保护。修改前后 SHA-256 分别为 b698c98cd65af4544b4e329fee27529d1cd31c4bfd64cadc02436ced89008cc3 和 f472da6d4c6c4ef6827e09b8c7a9d7a8d41341f1770727308babb72704b8e061。逆向替换校验其余字节一致，PHP 语法通过。核对租户、资源、签发方、控制地址及未登记状态后，使用站点仓库接口作废原一次性记录，重置本轮启动标记。复查 unpaired、无待处理记录，原双站各一条只读授权，隔离草稿一篇，发布次数零。新表单需重新加载，旧页仍执行旧策略。
