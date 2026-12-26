@@ -272,3 +272,9 @@ Plus 上次仅显示工具内部错误，缺少当时的路径级证据。无法
 | a01dd94 | scripts/m3/local.py | 309533640f92ccd35277b7f68db66cb1e493a5d75ee49ed2aa44c4878ed1de33 | af928f2c4095e12eb4eeac9fa2bae36adb2c5956f113b6d1400f111bceebe26b |
 | a01dd94 | scripts/m3/publish.php | 0daa65421faa774996fba8368efacbede32bffdacb396725614fc98f234f1147 | e42e77d653cdc91614e8fa7647cf072c79c90bb6f9c7849a139ba875a827fe0f |
 | a1130ed | src/OAuth/BearerChallenge.php | 1b49cc9b47b581e23d0fa0dee0df6046053856753f797b77bf6e2b3b945faa91 | 16a4b37bad99dbd13437fdf4cdff25986b8d91f4818afc86a5d51511dd5e26fb |
+
+## M3 撤销后重连对照 · Plus 隔离现场
+
+平台 4f976cc、连接器 f288fba。原双站只读授权各一条，三次历史 M3 站点与客户端均已撤销。独立 WordPress、MariaDB、客户端和站点会话。没有开放发布核验入口。临时站限制 MCP 工具调用为站点健康检查，禁止文章通过常规写入发布或排期。安装自带一篇默认示例文章，发布转换及意图基线均为零。公网和源站匿名访问文章路径、订阅、文章 REST 和普通后台均为 404。
+
+只统计撤销通知、授权状态、换发时间、刷新错误分类和站点认证拒绝分类。两轮按撤销后等待自然到期与撤销后立即调用分开记录，不能根据令牌年龄推断客户端一定发起了刷新或站点调用。
