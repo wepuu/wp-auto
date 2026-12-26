@@ -209,3 +209,9 @@ Plus 卡片已显示会话检查按钮。用户点击后，站点子框架提示
 | src/Publishing.php | 02e9d6c7983b11e18876f7c79c69dcdca3a8bc3da75676fe6a1b29c5e66480e8 | 78bf25c5e1cb7b62b6034fff25a8385a51221f5542282fa1935587419b3635dc | 绑定确认并复用原执行检查 |
 | src/ReviewCard.php | 848bc9961a3d7d415cce82754f509bad599980e7ff9c515ff5ce1db12fde91a5 | e2e4dba7eca8e736bec17ab7c8b52c59c19d589f902082e3672ce4db936cf0ea | 组件可见性、范围和元数据 |
 | src/review.html | 1902d89afb8bc6b92d02b8cebbef422b1c9598cd0dfc53bc3187bb333d29a35d | 52b21fb0c9833d2b2723511b17cf85c9a2ec2c441bc3b631e75e088b2b9ec48c | 无第三方 Cookie 的卡片 |
+
+## M3 卡片确认现场试验 · 独立实例
+
+平台 916b209、连接器 a1130ed。Node 26.11.1 本地构建通过。部署前原双站各一条有效只读授权，历史两次隔离站和客户端均已撤销。本轮独立 WordPress、MariaDB、会话、预注册客户端及临时路由。无平台迁移。加载后双站只读计数不变。
+
+两篇独立草稿的发布转换均为零。公网和源站的文章路径、订阅、文章 REST 列表及普通后台均为 404，登录页和样式为 200。公网站点地图也为 404。此处仅记录环境准备，尚未验收 Plus 卡片或重连。
