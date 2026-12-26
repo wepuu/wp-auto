@@ -1,10 +1,44 @@
 # WePuu Platform Agent Contract
 
+## Required model for every task
+
+- Use **GPT-6.3 Astra** (`gpt-6.3-astra`) exclusively for the entire task.
+  This applies to the main Codex agent and every authorized subagent, including
+  planning, analysis, coding, debugging, code review, testing and verification.
+  This rule does not grant permission to delegate.
+- Before planning or resuming work, check the active model in the current
+  session or turn metadata. For authorized delegation, select the exact model
+  and verify it for each child before it starts work. Recheck after any model
+  or session change. A default, an inheritance rule or a requested model alone
+  does not establish which model ran.
+- If the required model is unavailable, a different model is active, or the
+  active model cannot be verified, stop the task and any delegated work.
+  Explain the blocker and what remains undone. Never downgrade, substitute
+  another model, or hand off any part of the task to another model.
+- In every handoff to the user, including a blocked result, list the main
+  agent and each participating subagent by role or identifier with the actual
+  model used. Say when no subagents ran. Mark any unverifiable model or stage
+  as `NOT_CONFIRMED` and explain the gap. Never infer earlier usage from the
+  current selection.
+
 ## Mission
 
 This repository defines and will eventually implement the WePuu OAuth 2.1 control plane for direct MCP access to WordPress sites. The control plane manages login, site pairing, user grants, short-lived access tokens, refresh-token rotation, revocation, and signing-key publication. MCP tool calls and WordPress content must travel directly between the client and the WordPress connector.
 
-## Current phase
+## Start from the requested task
+
+- Check `git status --short --branch` and `git rev-parse HEAD` in the target
+  checkout. Use `git worktree list` to locate a named candidate. Preserve
+  unrelated edits and keep evidence tied to its checkout and revision.
+- For WPAuto milestones, start with the [roadmap](docs/ROADMAP.md) and the
+  relevant [M1](docs/M1_CHATGPT_VALIDATION.md), [M2](docs/M2_VALIDATION.md)
+  or [M3](docs/M3_VALIDATION.md) record. Check the applicable ADR before
+  changing a contract. Historical deployments do not authorize a new live run.
+- Define the expected outcome and run the narrowest relevant check first.
+  For a one-shot trial, record the first failure and cleanup separately.
+  Obtain fresh authorization before repeating the trial.
+
+## Phase history and operating limits
 
 Phase 2.0.1 through Phase 2.0.7B1 are accepted and closed. The accepted
 Phase 2.0.7B1 candidate is on `main` at merge commit `a57b422`; PR #4 and the
@@ -172,6 +206,16 @@ Until another phase is explicitly approved, work may:
 - Strict redirect URI, `state`, issuer, algorithm, signature, time, audience, site, grant, and scope validation.
 - Short-lived access tokens, rotating refresh-token families, replay detection, revocation, and overlapping JWKS key rotation.
 - No token passthrough.
+
+## Code Review Rules
+
+- Flag any path that selects a Grant without checking the account, Tenant,
+  Client, Site, exact resource and scopes. Include a negative test for the
+  affected boundary.
+- Flag WordPress content or MCP arguments and results entering the control
+  plane, credentials in logs, and retries that can repeat a public change.
+- Report actionable findings with file and line, impact and a way to verify
+  the fix. Distinguish local tests from live evidence and identify unrun checks.
 
 ## Change discipline
 
