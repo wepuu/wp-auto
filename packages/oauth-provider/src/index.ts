@@ -330,7 +330,28 @@ export async function createAuthorizationProvider(options: AuthorizationProvider
     }),
     scopes: oidcScopes,
     pkce: { required: () => true },
-    rotateRefreshToken: true,
+    // The provider otherwise saves a rotated credential before extraTokenClaims
+    // can reject a revoked business grant. Check the original binding first.
+    async rotateRefreshToken(context) {
+      const token = context.oidc.entities.RefreshToken;
+      const clientId = context.oidc.client?.clientId;
+      if (!clientId?.startsWith('wpauto-chatgpt-publish-')) return true;
+      const raw = token?.resource;
+      const resource = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
+      if (!token || token.clientId !== clientId || typeof resource !== 'string'
+        || !token.accountId || !token.grantId || !options.resourceGrantResolver) {
+        throw new errors.InvalidGrant();
+      }
+      const scopes = ['mcp:read', 'mcp:publish'];
+      const current = await options.resourceGrantResolver.resolveExact({
+        subjectId: token.accountId, clientId, resource, scopes
+      });
+      if (!current || current.grantId !== token.grantId || current.subjectId !== token.accountId
+        || current.clientId !== clientId || current.resource !== resource || scopeSet(current.scopes) !== scopeSet(scopes)) {
+        throw new errors.InvalidGrant();
+      }
+      return true;
+    },
     clockTolerance: 60,
     features: {
       externalSigningSupport: { enabled: true, ack: 'experimental-01' },
@@ -361,7 +382,7 @@ export async function createAuthorizationProvider(options: AuthorizationProvider
       IdToken: 300
     },
     claims: { openid: ['sub'] },
-    async extraTokenClaims(_context, token) {
+    async extraTokenClaims(context, token) {
       if (token.kind !== 'AccessToken') return undefined;
       const accountId = token.accountId;
       if (typeof accountId !== 'string') throw new errors.AccessDenied();
@@ -371,7 +392,12 @@ export async function createAuthorizationProvider(options: AuthorizationProvider
       if (typeof token.clientId === 'string') binding.clientId = token.clientId;
       if (typeof tokenRecord['resource'] === 'string') binding.resource = tokenRecord['resource'];
       const claims = await options.grantClaimsResolver.resolve(accountId, binding);
-      if (claims === undefined) throw new errors.AccessDenied();
+      if (claims === undefined) {
+        // A revocation can race the pre-rotation check.
+        if (context.oidc.params?.['grant_type'] === 'refresh_token'
+          && binding.clientId?.startsWith('wpauto-chatgpt-publish-')) throw new errors.InvalidGrant();
+        throw new errors.AccessDenied();
+      }
       return {
         nbf: Math.floor(Date.now() / 1_000),
         client_id: token.clientId,

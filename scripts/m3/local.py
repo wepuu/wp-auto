@@ -18,7 +18,7 @@ cleanup = []
 def docker(stage, *args, data=None):
     result = subprocess.run(['docker', *args], input=data, capture_output=True, env=env)
     if stage == 'joint':
-        for match in re.findall(rb'unexpected_grant_status|mcp_http_[0-9]+|fixture_setup|intent_binding|mcp_result|ERR_[A-Z_]+|[a-z0-9-]+[.]ts:[0-9]+:[0-9]+|error TS[0-9]+', result.stdout + result.stderr):
+        for match in re.findall(rb'owner_response_[a-z_]+[0-9]+|owner_refresh_invalid_grant|token_refresh_invalid_grant|unexpected_grant_status|mcp_http_[0-9]+|fixture_setup|intent_binding|mcp_result|ERR_[A-Z_]+|[a-z0-9-]+[.]ts:[0-9]+:[0-9]+|error TS[0-9]+', result.stdout + result.stderr):
             print(match.decode())
     if result.returncode:
         sys.exit(stage + '_failed')
@@ -98,9 +98,11 @@ try:
             result=docker('joint','exec',name+'-node','sh','-ec',
                 'tar xf /tmp/source.tar && node node_modules/typescript/bin/tsc -b --pretty false && '
                 'ESBUILD_BINARY_PATH=/m3/bin/esbuild node --import tsx --test --test-reporter=tap '
-                '--test-name-pattern="M3 isolated" packages/database/test/tenant-provider-http.test.ts')
-            if b'# pass 1' not in result:
+                '--test-name-pattern="^(M3 isolated|M1 explicit offline|M2 creator replay)" packages/database/test/tenant-provider-http.test.ts')
+            if not re.search(rb'^# pass 5$', result, re.M) or not re.search(rb'^# fail 0$', result, re.M):
                 sys.exit('joint_unconfirmed')
+            if b'owner_refresh_invalid_grant' not in result or b'token_refresh_invalid_grant' not in result:
+                sys.exit('reconnect_unconfirmed')
             print('oauth_mcp_rotation_ok')
             sys.exit(0)
         out = docker('publish', 'exec', '-i', '-u', 'www-data', container, 'php',

@@ -656,6 +656,11 @@ export async function startAuthorizationService(
       console.warn(JSON.stringify(grantFailureDiagnostic(error)));
     });
     provider.on('grant.error', (context, error) => {
+      if (publisher && context.oidc.client?.clientId === publisher.clientId
+        && context.oidc.params?.['grant_type'] === 'refresh_token'
+        && safeOAuthFailure(error).oauthError === 'invalid_grant') {
+        console.info(JSON.stringify({ stage: 'm3_refresh', code: 'invalid_grant' }));
+      }
       if (error instanceof RefreshFamilyRateLimitError) {
         context.set('Retry-After', '60');
         context.set('Cache-Control', 'no-store');

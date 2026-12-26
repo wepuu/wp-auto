@@ -10,7 +10,7 @@ import { GrantService } from '@wepuu/pairing';
 import { JoseOAuthConsentBootstrapVerifier, localPkcs8KeyCustodyFromEnvironment } from '@wepuu/key-custody';
 import { buildControlApi, BetterAuthAccountIdentityProvider, PostgresControlStore } from '../../../apps/control-api/src/server.js';
 import { startAuthorizationService } from '../../../apps/authorization-service/src/server.js';
-import { PostgresAccountAuthLinkStore, PostgresAccountWorkspaceStore, PostgresGrantRepository,
+import { GrantViewRepository, PostgresAccountAuthLinkStore, PostgresAccountWorkspaceStore, PostgresGrantRepository,
   PostgresOAuthClientRepository, PostgresSecurityAuditSink, PostgresSigningKeyRepository, SiteRepository } from '../src/index.js';
 import { p3dDatabaseUrl, p3dFixture } from './p3d-fixture.js';
 
@@ -97,8 +97,14 @@ test('M2 burst opt-in allows twenty and still enforces rotation',
 test('M3 isolated publishing requires consent, rotates and revokes',
   options, (t) => exerciseClient(t, 'publication'));
 
+test('M3 isolated replay still revokes the entire rotated family',
+  options, (t) => exerciseClient(t, 'publication', true));
+
+test('M3 isolated owner revocation invalidates refresh before MCP dispatch',
+  options, (t) => exerciseClient(t, 'publication', false, undefined, true));
+
 async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal' | 'creation' | 'publication', replay = false,
-  burst?: 10 | 20) {
+  burst?: 10 | 20, ownerRevokes = false) {
   const publishing = mode === 'publication';
   const creation = publishing || mode === 'creation';
   const renewable = creation || mode === 'renewal';
@@ -360,7 +366,7 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
       && p['site_id'] === sites[i] && p['grant_id'] === grants[i] && p['client_id'] === clientId
       && p.aud === resources[i] && typeof p['scope'] === 'string'
       && p['scope'].split(' ').sort().join(' ') === [...permissions].sort().join(' '), true, 'exact_own_token_binding');
-    if (publishing && process.env['M3_LOOPBACK_FIXTURE'] === '1') {
+    if (publishing && !ownerRevokes && !replay && process.env['M3_LOOPBACK_FIXTURE'] === '1') {
       const { seedLocalSite, usePublisher } = await import('./m3-loopback.js');
       const seed = localRef ? undefined : await seedLocalSite({
         port, subject: accounts[0]?.accountId,
@@ -461,12 +467,41 @@ async function exerciseClient(t: TestContext, mode: 'native' | 'web' | 'renewal'
       }
       return;
     }
-    assert.equal((await endpoint.request('/token/revocation', new URLSearchParams({
+    const family = async () => (await pool.query<{ total: number; consumed: number }>(
+      `SELECT count(*)::int AS total, count(consumed_at)::int AS consumed FROM oauth.secret_artifacts
+       WHERE model='RefreshToken' AND payload->>'grantId'=$1`, [grants[0]])).rows[0];
+    const beforeRevocation = ownerRevokes ? await family() : undefined;
+    if (ownerRevokes) {
+      const owner = accounts[0];
+      const grant = grants[0];
+      assert.ok(owner && grant);
+      const context = { tenantId: owner.homeTenantId, accountId: owner.accountId, correlationId: 'm3_owner_revoke_test' };
+      assert.ok(await database.withTenant(context, (client) =>
+        new GrantViewRepository().revoke(client, context.tenantId, grant)));
+    } else assert.equal((await endpoint.request('/token/revocation', new URLSearchParams({
       client_id: clientId, token: rotated, token_type_hint: 'refresh_token'
     }))).status, 200);
     const denied = await refresh(rotated);
     assert.equal(denied.status, 400);
-    assert.equal((await denied.json() as { error?: string }).error, 'invalid_grant');
+    const rejection = await denied.json() as Record<string, unknown>;
+    if (ownerRevokes) {
+      const code = rejection['error'] === 'access_denied' ? 'access_denied'
+        : rejection['error'] === 'invalid_grant' ? 'invalid_grant' : 'other';
+      const issued = 'access_token' in rejection || 'refresh_token' in rejection;
+      const rows = await pool.query(`SELECT 1 FROM oauth.secret_artifacts
+        WHERE model='RefreshToken' AND payload->>'grantId'=$1 AND consumed_at IS NULL AND expires_at>now()`, [grants[0]]);
+      console.log('owner_response_' + code + '_issued_' + String(issued) + '_remaining_' + String(rows.rowCount));
+      assert.deepEqual(await family(), beforeRevocation, 'no_rotation_after_owner_revocation');
+      assert.equal((await refresh(rotated)).status, 400);
+      assert.deepEqual(await family(), beforeRevocation, 'repeat_denial_does_not_rotate');
+    }
+    assert.ok(rejection['error'] === 'invalid_grant' && !('access_token' in rejection) && !('refresh_token' in rejection));
+    if (publishing) {
+      assert.ok(denied.headers.get('content-type')?.includes('application/json'));
+      assert.ok(denied.headers.get('cache-control')?.includes('no-store'));
+      assert.equal((await pool.query("SELECT 1 FROM platform.grants WHERE id=$1 AND status='revoked'", [grants[0]])).rowCount, 1);
+      console.log(ownerRevokes ? 'owner_refresh_invalid_grant' : 'token_refresh_invalid_grant');
+    }
     assert.equal((await pool.query("SELECT 1 FROM platform.grants WHERE id=$1 AND status='active'", [grants[1]])).rowCount, 1);
     if (localRef) await (await import('./m3-loopback.js')).checkLocalSite(false);
     if (creation) return;

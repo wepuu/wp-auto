@@ -142,23 +142,48 @@ ok(isset($prepare[0]['_meta']['ui']['resourceUri']),'ui_descriptor');
 $uri=$prepare[0]['_meta']['ui']['resourceUri'];
 $widget=rpc3('resources/read',['uri'=>$uri]);
 ok(str_contains($widget['contents'][0]['text'],'wp-auto-publish-confirm'),'widget');
-function denied3($bearer) {
+function denied3($bearer,$method='tools/call') {
     $ch=curl_init('http://127.0.0.1/?rest_route=/wp-auto/mcp');
     curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_HEADER=>true,CURLOPT_TIMEOUT=>6,
-        CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.$bearer],
-        CURLOPT_POSTFIELDS=>wp_json_encode(['jsonrpc'=>'2.0','id'=>81,'method'=>'tools/call','params'=>['name'=>'wp-auto-posts-search','arguments'=>['secret'=>'never_echo']]])]);
+        CURLOPT_HTTPHEADER=>array_filter(['Content-Type: application/json','Accept: application/json, text/event-stream',$bearer===null?null:'Authorization: Bearer '.$bearer]),
+        CURLOPT_POSTFIELDS=>wp_json_encode(['jsonrpc'=>'2.0','id'=>81,'method'=>$method,'params'=>$method==='tools/call'?['name'=>'wp-auto-site-health','arguments'=>['private'=>'never_echo']]:['clientInfo'=>['name'=>'never_echo']]])]);
     $raw=curl_exec($ch);
     $body=json_decode(substr($raw,curl_getinfo($ch,CURLINFO_HEADER_SIZE)),true);
+    $headers=substr($raw,0,curl_getinfo($ch,CURLINFO_HEADER_SIZE));
+    if ($bearer===null && !isset($body['result']))echo 'M3 missing_'.(in_array($body['code']??'', ['rest_forbidden','wp_auto_connector_authentication_required'],true)?$body['code']:'other')."\n";
+    $label=($bearer===null?'missing':'bearer').($method==='tools/call'?'_call':'_init');
+    ok(curl_getinfo($ch,CURLINFO_HTTP_CODE)===401 && stripos($headers,'WWW-Authenticate: Bearer resource_metadata=')!==false
+       && str_contains($headers,'scope="mcp:read mcp:publish"') && str_contains($headers,'no-store')
+       && (($bearer===null) ? !str_contains($headers,'error=') : str_contains($headers,'error="invalid_token"'))
+       && !str_contains($raw,'never_echo') && ($bearer===null || !str_contains($raw,$bearer)), 'challenge_'.$label);
     $challenge=$body['result']['_meta']['mcp/www_authenticate'][0]??'';
-    ok(curl_getinfo($ch,CURLINFO_HTTP_CODE)===401 && ($body['id']??null)===81 && $body['result']['isError']===true
+    if ($method!=='tools/call'){
+        ok(!isset($body['result']),'transport_only');
+        return;
+    }
+    ok(($body['id']??null)===81 && $body['result']['isError']===true
        && str_contains($challenge,'error="invalid_token"') && str_contains($challenge,'error_description=')
-       && stripos($raw,'WWW-Authenticate: '.$challenge)!==false && !str_contains($raw,'never_echo')
-       && !str_contains($raw,$bearer),'reconnect_error');
+       && str_contains($challenge,'scope="mcp:read mcp:publish"') && str_contains($challenge,'resource_metadata=')
+       && ($bearer===null || stripos($headers,'WWW-Authenticate: '.$challenge)!==false),'reconnect_error');
 }
 ok(($prepare[0]['securitySchemes'][0]['scopes']??[])===Publishing::SCOPES,'publish_oauth');
 $search=array_values(array_filter($list['tools'],fn($t)=>$t['name']==='wp-auto-posts-search'));
 ok(($search[0]['_meta']['securitySchemes'][0]['scopes']??[])===Publishing::SCOPES,'search_oauth');
+$filter=new WPAuto\Connector\OAuth\BearerChallenge($settings);
+foreach([[403,'rest_forbidden',''],[401,'rest_forbidden','Basic mock'],[401,'rest_other','']] as [$status,$code,$auth]){
+    $req=new WP_REST_Request('POST','/wp-auto/mcp');
+    $req->set_header('authorization',$auth);
+    $req->set_header('content-type','application/json');
+    $req->set_body(wp_json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>'wp-auto-site-health']]));
+    $res=$filter->filter(new WP_REST_Response(['code'=>$code],$status),new stdClass(),$req);
+    ok($res->get_status()===$status && !isset($res->get_data()['result'])
+       && !str_contains($res->get_headers()['WWW-Authenticate']??'','scope='),'no_false_reconnect');
+}
+denied3(null);
+denied3(null,'initialize');
+denied3('invalid.mock.token','initialize');
 denied3('invalid.mock.token');
+denied3($sign(['exp'=>time()-120,'iat'=>time()-420,'nbf'=>time()-420]+$claims));
 $confirm=array_values(array_filter($list['tools'],fn($t)=>$t['name']==='wp-auto-publish-confirm'));
 ok(($confirm[0]['_meta']['ui']['visibility']??[])===['app'] && $confirm[0]['_meta']['openai/visibility']==='private','ui_only');
 function confirm3($r,$proof,$expect=false){

@@ -235,3 +235,40 @@ Plus 卡片已显示会话检查按钮。用户点击后，站点子框架提示
 ### 清理复核
 
 仅断开新隔离站，停用专用客户端，授权和站点通知共 2/2 送达。原主机配置和临时配置均通过摘要核对，Nginx 校验后恢复。授权和控制容器恢复原配置，邮件限制保留。清理临时容器、两个卷、网络、镜像标签、服务器目录、本机口令和构建包，临时端口已关闭。M3 登录、MCP 及两篇文章路径均返回 404。原 M1 服务和两站容器健康，两个发现文档的资源均匹配，每站一条原只读授权有效。未调用原 Plus 插件，未删除 Plus 账户内的私有插件配置。未合并或发布软件。
+
+## M3 重连修复 · 本地隔离验证
+
+平台基线 a01dd94，连接器 a1130ed → f288fba。未连接 M1、未使用 Plus 原双站、无生产操作或迁移。仅临时 Docker 内部网络，模拟邮件。依据 [OAuth 2.0 §5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2)、[MCP 授权规范](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization) 和 [OpenAI 工具认证说明](https://developers.openai.com/plugins/build/auth/)。详见 [M3 ADR](ADR-M3-TRUSTED-PUBLISHING.md)。
+
+### 刷新失败
+
+原回归通过令牌撤销端点作废刷新令牌，之后为 400 invalid_grant。补测复用站长撤销授权的数据库接口，第一次在错误语义断言失败。增加受限诊断后确认原实现返回 400 access_denied，响应不含访问或刷新令牌。Provider 先轮换再调用 extraTokenClaims，后者无法解析已撤销的业务授权，抛出 AccessDenied。不能把数据库剩余记录数解释为已向用户发出令牌。
+
+修复在 Provider 轮换回调中使用已验证的 M3 刷新令牌核对原授权 ID、主体、客户端、精确资源和两个范围，不接受另一条替代授权。拒绝时抛出 Provider 的 InvalidGrant，正常时始终轮换。最终签发检查保留，若在预检后发生撤销，最终绑定缺失也返回 invalid_grant。预检与落库并非同一事务。已撤销记录的旧凭证仍可在库中留至过期，不能再换发。未改变非发布客户端的轮换要求。
+
+Node 26.11.1、PostgreSQL 16.10、WordPress 6.9.4、MariaDB 11.8.5 联测通过 5 项。覆盖 M3 两种撤销、M3 重放、M1 只读续期、M2 创作重放，以及跨租户拒绝。站长撤销后首次与重复刷新均拒绝，第一次返回 400 invalid_grant、JSON 和 no-store，不含令牌。两次拒绝前后该授权刷新记录总数及已消费数不变，另一租户授权保持有效。令牌撤销组还验证了真实签名核验和 WordPress MCP；站长撤销组单独走 OAuth，不经 MCP。初次临时归档缺失 tsconfig 导致 TS5083，重建归档后才进入联测。新增测试的查询类型经 ESLint 提示后已补全。
+
+### MCP 认证失败
+
+基线对无效 Bearer 的工具调用已提供错误元数据，但没有 scope。匿名调用和初始化均缺少精确范围和禁止缓存指令。首次仅处理连接器原始错误码时 fail_challenge_missing_call。Adapter 0.6.1 将权限回调错误转为 false，实测匿名初始化收到 WordPress 的 rest_forbidden。修复对未登录且无 Authorization 的对应 401 单独处理。M3 401 挑战指向资源元数据并声明 mcp:read 和 mcp:publish，匿名 HTTP 挑战省略错误，工具调用另含带错误与说明的 mcp/www_authenticate。初始化不伪造工具结果。状态码保持 401，不重试或执行被拒绝的操作。
+
+独立 Docker 回归通过，覆盖站点、租户、客户端、受众、范围、匿名、格式错误、过期、撤销、初始化及健康工具调用。403、Basic 与其他错误对照不产生工具级重连结果。卡片回归与原生排期通过，本组实时授权响应使用夹具。临时 Docker 清理错误均为零。
+
+### 证据边界与后续
+
+Plus 上次仅显示工具内部错误，缺少当时的路径级证据。无法追溯其唯一原因，也不能用本地响应证明 Plus 一定弹窗。下一次经批准的隔离现场验证应分两轮，用新授权区分先自然到期后刷新与未过期直接调用。只统计授权服务 m3_refresh / invalid_grant 和站点 wp_auto_connector_m3_auth_denied 钩子的固定原因与类别，站点计数需在临时环境接入。不得记录参数、凭据、文章或原始响应。平台不接收站点工具数据。现场部署和真实提示均为 NOT_RUN。
+
+平台类型检查、变更文件 ESLint、34 项离线测试、PHP 语法、变更 PHP 文件 PHPCS、PHPUnit 534 项 3705 断言通过。原 composer validate --strict 退出 1（两个 JWT 精确版本锁定），全仓 composer lint 退出 2。按本轮授权仅同步开发候选，未改依赖和检查规则，未合并发布。
+
+### 开发候选变更摘要
+
+原有输入只修改刷新复查和诊断、MCP 挑战及对应测试脚本。文档另行记录。以下为源码 SHA-256。
+
+| 父提交 | 文件 | 原摘要 | 新摘要 |
+| --- | --- | --- | --- |
+| a01dd94 | apps/authorization-service/src/server.ts | 1ee2b3d77bae0a68295a649c260a1102213c20bcdf057b5586c0414a1907809f | 69736e681c04fa897a1244df15ec1b536fc6a1944ffe8bb530e252ae9e80e8c5 |
+| a01dd94 | packages/oauth-provider/src/index.ts | ca07858ef1b440d941fc5da053eeb387c2ca4f86629b9bb9bb12211a5f361876 | a5118d7db4b20b1b0c6bb6b22e4e420a62721d5f6d0aa9298b115a050d0af957 |
+| a01dd94 | packages/database/test/tenant-provider-http.test.ts | 318914e28628a3be63ecadea632c6323aa24b3fcddd715e15426954a0cc73d30 | 5751fc8c250e250ac20f73273ea5e7ad01357965c3054924e0357fda71cbca68 |
+| a01dd94 | scripts/m3/local.py | 309533640f92ccd35277b7f68db66cb1e493a5d75ee49ed2aa44c4878ed1de33 | af928f2c4095e12eb4eeac9fa2bae36adb2c5956f113b6d1400f111bceebe26b |
+| a01dd94 | scripts/m3/publish.php | 0daa65421faa774996fba8368efacbede32bffdacb396725614fc98f234f1147 | e42e77d653cdc91614e8fa7647cf072c79c90bb6f9c7849a139ba875a827fe0f |
+| a1130ed | src/OAuth/BearerChallenge.php | 1b49cc9b47b581e23d0fa0dee0df6046053856753f797b77bf6e2b3b945faa91 | 16a4b37bad99dbd13437fdf4cdff25986b8d91f4818afc86a5d51511dd5e26fb |
