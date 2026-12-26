@@ -125,6 +125,17 @@ $init = rpc3('initialize', ['protocolVersion'=>'2025-06-18', 'capabilities'=>(ob
     'clientInfo'=>['name'=>'m2-local','version'=>'1']]);
 ok($init['protocolVersion'] === '2025-06-18', 'protocol');
 rpc3('notifications/initialized', []);
+if (getenv('M3_MCP_401_ONLY') === '1') {
+    // No token endpoint in this fixture. Keep the same signed token and change only the site binding.
+    tool3('site-health', []);
+    ok($g->find_active($grant,$settings) && $g->revoke($grant)
+        && !$g->find_active($grant,$settings), 'local_only_revoke');
+    denied3($token);
+    denied3($token, 'initialize');
+    ok(time() < $claims['exp'], 'still_valid_time');
+    echo "M3 pure_401_passed\nM3 passed\n";
+    exit;
+}
 $curl=curl_init();
 curl_setopt_array($curl,[CURLOPT_COOKIEFILE=>'',CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>5]);
 $pw=wp_generate_password(32,false);

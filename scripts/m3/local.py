@@ -26,6 +26,10 @@ def docker(stage, *args, data=None):
 
 
 joint = os.environ.get('M3_LOOPBACK_FIXTURE') == '1'
+pure = os.environ.get('M3_MCP_401_ONLY') == '1'
+if pure and (joint or len(sys.argv) != 2 or os.environ.get('M3_PAIR_CHECK')):
+    sys.exit('incompatible_401_fixture')
+
 try:
     docker('network', 'network', 'create', '--internal', '--subnet', '10.253.103.0/24', name)
     cleanup.append(['network', 'rm', name])
@@ -105,7 +109,8 @@ try:
                 sys.exit('reconnect_unconfirmed')
             print('oauth_mcp_rotation_ok')
             sys.exit(0)
-        out = docker('publish', 'exec', '-i', '-u', 'www-data', container, 'php',
+        mode = ['-e', 'M3_MCP_401_ONLY=1'] if pure else []
+        out = docker('publish', 'exec', '-i', '-u', 'www-data', *mode, container, 'php',
                      data=(root / 'publish.php').read_bytes())
     else:
         for source, target in [(root / 'fixture.php', 'm3-demo.php'),
