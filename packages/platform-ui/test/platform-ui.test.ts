@@ -31,7 +31,7 @@ test('production requires protected local signing configuration', () => {
     WEPUU_STATUS_URL: 'https://status.wepuu.dev/',
     WEPUU_DATA_REGION_LABEL: 'Provider region pending final selection',
     WEPUU_TRUSTED_PROXY_CIDRS_JSON: '["10.0.0.0/24"]',
-    WEPUU_RELEASE_VERSION: '0.5.0',
+    WEPUU_RELEASE_VERSION: '0.5.1',
     WEPUU_RELEASE_REVISION: 'a'.repeat(40),
     WEPUU_IDENTITY_PROVIDER_LABEL: 'Production OIDC',
     WEPUU_RETENTION_POLICY_VERSION: '2026-10-07',
@@ -50,7 +50,7 @@ test('readiness reports categories without exposing secret values or paths', () 
   const environment = {
     WEPUU_DEPLOYMENT_MODE: 'test',
     WEPUU_CONTROL_PUBLIC_ORIGIN: 'https://platform.example.test',
-    WEPUU_RELEASE_VERSION: '0.5.0',
+    WEPUU_RELEASE_VERSION: '0.5.1',
     WEPUU_RELEASE_REVISION: 'b'.repeat(40),
     WEPUU_IDENTITY_PROVIDER_LABEL: 'Test OIDC',
     WEPUU_RETENTION_POLICY_VERSION: '2026-10-07',

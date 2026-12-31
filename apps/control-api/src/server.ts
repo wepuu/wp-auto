@@ -720,7 +720,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         correlationId: requestCorrelationId,
         ...(parsed.success ? { tenantId: parsed.data.tenantId } : {}),
         service: 'control-api',
-        serviceVersion: '0.5.0'
+        serviceVersion: '0.5.1'
       });
       throw new PlatformError('unauthenticated', 401);
     }
@@ -1436,7 +1436,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         tenantId: context.tenantId,
         actorId: context.accountId,
         service: 'control-api',
-        serviceVersion: '0.5.0'
+        serviceVersion: '0.5.1'
       });
       throw new PlatformError('not_found', 404);
     }
@@ -1470,7 +1470,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         tenantId: context.tenantId,
         actorId: context.accountId,
         service: 'control-api',
-        serviceVersion: '0.5.0'
+        serviceVersion: '0.5.1'
       });
       throw new PlatformError('invalid_request', 400);
     }
@@ -1479,7 +1479,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
       await safeAudit({
         occurredAt: new Date().toISOString(), eventName: 'pairing.verified', outcome: 'success', reason: 'none',
         correlationId: context.correlationId, tenantId: context.tenantId, actorId: context.accountId,
-        siteId: result.siteId, service: 'control-api', serviceVersion: '0.5.0'
+        siteId: result.siteId, service: 'control-api', serviceVersion: '0.5.1'
       });
       return await reply.header('cache-control', 'no-store').send({ site_id: result.siteId, status: 'active' });
     } catch (error) {
@@ -1493,7 +1493,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
       await safeAudit({
         occurredAt: new Date().toISOString(), eventName: 'pairing.denied', outcome: 'denied', reason: 'proof_invalid',
         correlationId: context.correlationId, tenantId: context.tenantId, actorId: context.accountId,
-        service: 'control-api', serviceVersion: '0.5.0'
+        service: 'control-api', serviceVersion: '0.5.1'
       });
       throw new PlatformError('invalid_request', 400);
     }
@@ -1553,7 +1553,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         occurredAt: new Date().toISOString(), eventName: 'grant.created', outcome: 'success', reason: 'none',
         correlationId: match.context.correlationId, tenantId: match.context.tenantId,
         actorId: principal.accountId, siteId: match.site.id, clientId: claims.clientId,
-        grantId: result.grantId, service: 'control-api', serviceVersion: '0.5.0'
+        grantId: result.grantId, service: 'control-api', serviceVersion: '0.5.1'
       });
       return await reply.status(201).header('cache-control', 'no-store').send({
         consent_url: result.consentUrl,
@@ -1598,7 +1598,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         occurredAt: new Date().toISOString(), eventName: 'grant.created', outcome: 'success', reason: 'none',
         correlationId: context.correlationId, tenantId: context.tenantId, actorId: context.accountId,
         siteId: params.data.siteId, clientId: body.data.client_id, grantId: result.grantId,
-        service: 'control-api', serviceVersion: '0.5.0'
+        service: 'control-api', serviceVersion: '0.5.1'
       });
       return await reply.status(201).header('cache-control', 'no-store').send({
         grant_id: result.grantId,
@@ -1634,7 +1634,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         outcome: body.data.decision === 'approved' ? 'success' : 'denied',
         reason: body.data.decision === 'approved' ? 'none' : 'consent_denied',
         correlationId: context.correlationId, tenantId: context.tenantId, actorId: context.accountId,
-        grantId: params.data.grantId, service: 'control-api', serviceVersion: '0.5.0'
+        grantId: params.data.grantId, service: 'control-api', serviceVersion: '0.5.1'
       });
       return await reply.status(204).header('cache-control', 'no-store').send();
     } catch {

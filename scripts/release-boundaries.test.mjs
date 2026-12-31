@@ -39,7 +39,13 @@ test('both the new image and the saved rollback reference require repository dig
   for (const ref of ['current', 'target']) {
     const check = deploy.indexOf('valid_image "$' + ref + '" || fail');
     assert.ok(check >= 0 && check < deploy.indexOf('docker pull'));
-    assert.ok(check < deploy.indexOf('>"$rollback_file"'));
+    const checkpoint = deploy.indexOf('>"$checkpoint"');
+    assert.ok(check < checkpoint && checkpoint < deploy.indexOf('mv -fT "$checkpoint" "$rollback_file"'));
+    const pull = deploy.indexOf('docker pull');
+    const before = deploy.indexOf('matches_running "$current"');
+    const after = deploy.indexOf('matches_running "$current"', pull);
+    assert.ok(check < before && before < pull && pull < after && after < checkpoint);
+    assert.ok(deploy.indexOf('matches_running "$current"', checkpoint) > checkpoint);
   }
   assert.ok(script.includes('valid_image "$target" || fail "rollback_image_reference"'));
 });

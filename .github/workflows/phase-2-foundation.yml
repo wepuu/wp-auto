@@ -76,12 +76,14 @@ jobs:
           php /work/php-site-proof.php |
           node scripts/verify-site-proof-stdin.mjs
       - name: Dependency audit
-        run: pnpm audit --audit-level high
+        run: pnpm audit --audit-level low
       - name: SBOM and license metadata
         run: env -u NODE_PATH pnpm sbom:check
       - name: Install retained conformance dependencies
         working-directory: spikes/oauth-conformance
-        run: npm ci
+        run: |
+          npm ci
+          npm audit --audit-level=low
       - name: Retained OAuth conformance suite
         working-directory: spikes/oauth-conformance
         run: npm run test:persistent

@@ -144,7 +144,22 @@ async function runProviderTest(t: TestContext, guarded: boolean): Promise<void> 
     await assert.rejects(assertRefreshGuard(database), /desktop_refresh_guard_required/u);
     await pool.query(await readFile(join(source, '..', 'profiles', 'refresh-guard-v1.sql'), 'utf8'));
     await assert.rejects(assertRefreshGuard(database), /desktop_refresh_guard_required/u);
-    await pool.query(await readFile(join(source, '..', 'profiles', 'refresh-guard-v2.sql'), 'utf8'));
+    const guardSql = await readFile(join(source, '..', 'profiles', 'refresh-guard-v2.sql'), 'utf8');
+    const operator = await pool.connect();
+    try {
+      // The isolated transaction simulates a stale ledger without persisting it.
+      await operator.query('BEGIN');
+      await operator.query("UPDATE public.wepuu_schema_migrations SET sha256 = repeat('0', 64) WHERE name = '015_email_otp_send_budget.sql'");
+      await assert.rejects(operator.query(guardSql), /refresh_guard_ledger_mismatch/u);
+      await operator.query('ROLLBACK');
+      const previous = await operator.query("SELECT 1 FROM pg_trigger WHERE tgname = 'guard_refresh_v1' AND tgenabled='O'");
+      assert.equal(previous.rowCount, 1);
+      await operator.query(guardSql);
+      await assert.rejects(operator.query(guardSql), /refresh_guard_already_installed/u);
+    } finally {
+      await operator.query('ROLLBACK');
+      operator.release();
+    }
     await assertRefreshGuard(database);
     await pool.query('ALTER TABLE platform.grants DISABLE TRIGGER expire_refresh_v2');
     await assert.rejects(assertRefreshGuard(database), /desktop_refresh_guard_required/u);

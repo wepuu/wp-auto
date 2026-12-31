@@ -35,13 +35,15 @@ esac
 cd "$root"
 [[ -f "$runtime" && ! -L "$runtime" ]] || fail "runtime_file"
 [[ "$(stat -c '%a:%u:%g' "$runtime")" == "600:0:0" ]] || fail "runtime_permissions"
-install -d -m 0700 -o root -g root "$rollback_dir"
-exec 9>"$lock"
-flock -n 9 || fail "concurrent_deploy"
+if [[ "$action" != preflight ]]; then
+  install -d -m 0700 -o root -g root "$rollback_dir"
+  exec 9>"$lock"
+  flock -n 9 || fail "concurrent_deploy"
+fi
 
 read_value() {
   local count
-  count="$(grep -c "^${variable}=" "$runtime")"
+  count="$(grep -c "^${variable}=" "$runtime" || true)"
   [[ "$count" == "1" ]] || fail "runtime_image_entry"
   grep "^${variable}=" "$runtime" | cut -d= -f2-
 }
@@ -65,25 +67,48 @@ valid_image() {
   [[ "$target" == "${repository}@sha256:${digest}" && "$digest" =~ ^[0-9a-f]{64}$ ]]
 }
 
+# Compare the actual running container with the local immutable reference.
+# Do not trust a label, the existence of a rollback file, or a mutable tag.
+matches_running() {
+  local ref="$1" expected observed
+  valid_image "$ref" || return 1
+  expected="$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null)" || return 1
+  [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+  observed="$(docker inspect --format '{{.Config.Image}} {{.Image}} {{.State.Health.Status}}' "wpauto-${service}-1" 2>/dev/null)" || return 1
+  [[ "$observed" == "$ref $expected healthy" ]]
+}
+
 rollback_file="${rollback_dir}/${service}.image"
 current="$(read_value)"
 
 case "$action" in
+  preflight)
+    [[ $# == 2 ]] || fail "arguments"
+    valid_image "$current" || fail "rollback_source_reference"
+    matches_running "$current" || fail "rollback_source_mismatch"
+    printf 'WEPUU_PREFLIGHT_OK service=%s\n' "$service"
+    ;;
   deploy)
     [[ $# == 3 ]] || fail "arguments"
     target="$3"
     valid_image "$target" || fail "image_reference"
     [[ "$target" != "$current" ]] || fail "image_unchanged"
     valid_image "$current" || fail "rollback_source_reference"
+    matches_running "$current" || fail "rollback_source_mismatch"
     docker pull "$target" >/dev/null
-    printf '%s\n' "$current" >"$rollback_file"
-    chmod 0600 "$rollback_file"
+    [[ "$(read_value)" == "$current" ]] && matches_running "$current" || fail "rollback_source_changed"
+    checkpoint="$(mktemp "${rollback_dir}/${service}.image.XXXXXX")"
+    printf '%s\n' "$current" >"$checkpoint"
+    mv -fT "$checkpoint" "$rollback_file"
     replace_value "$target"
     if ! docker compose --env-file config/runtime.env up -d --no-deps --wait "$service" >/dev/null \
+      || ! matches_running "$target" \
       || ! curl --fail --silent --show-error --output /dev/null --max-time 10 "$local_health" \
       || ! curl --fail --silent --show-error --output /dev/null --max-time 10 https://auth.wpauto.cc/health/ready; then
       replace_value "$current"
-      docker compose --env-file config/runtime.env up -d --no-deps --wait "$service" >/dev/null || true
+      docker compose --env-file config/runtime.env up -d --no-deps --wait "$service" >/dev/null || fail "health_rollback_failed"
+      matches_running "$current" || fail "health_rollback_identity"
+      curl --fail --silent --show-error --output /dev/null --max-time 10 "$local_health" || fail "health_rollback_unhealthy"
       fail "health_rollback_applied"
     fi
     printf 'WEPUU_DEPLOY_OK service=%s\n' "$service"
@@ -95,6 +120,7 @@ case "$action" in
     docker image inspect "$target" >/dev/null 2>&1 || docker pull "$target" >/dev/null
     replace_value "$target"
     docker compose --env-file config/runtime.env up -d --no-deps --wait "$service" >/dev/null
+    matches_running "$target" || fail "rollback_identity"
     curl --fail --silent --show-error --output /dev/null --max-time 10 "$local_health" || fail "rollback_health"
     printf 'WEPUU_ROLLBACK_OK service=%s\n' "$service"
     ;;

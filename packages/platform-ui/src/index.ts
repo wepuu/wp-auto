@@ -99,7 +99,7 @@ export function loadPublicDeploymentConfig(
     dataRegionLabel: z.string().min(1).max(120).parse(environment['WEPUU_DATA_REGION_LABEL'] ?? 'Not selected'),
     trustedProxyCidrs: parseTrustedProxyCidrs(environment['WEPUU_TRUSTED_PROXY_CIDRS_JSON']),
     release: {
-      version: z.string().min(1).max(64).parse(environment['WEPUU_RELEASE_VERSION'] ?? '0.5.0-preview'),
+      version: z.string().min(1).max(64).parse(environment['WEPUU_RELEASE_VERSION'] ?? '0.5.1-preview'),
       revision: z.string().min(1).max(64).parse(environment['WEPUU_RELEASE_REVISION'] ?? 'uncommitted'),
       identityProviderLabel: z.string().min(1).max(120)
         .parse(environment['WEPUU_IDENTITY_PROVIDER_LABEL'] ?? 'Identity provider pending'),

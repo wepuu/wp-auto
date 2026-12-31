@@ -258,3 +258,16 @@ probe is suitable for a five-minute cron entry. The database backup job is
 suitable for a daily cron entry. Cron output must go only to the system logger;
 the scripts themselves emit content-free result lines. The deploy script is
 manual-only and must never be scheduled.
+
+## CD63 rollback preflight
+
+Run the reviewed script with `preflight control` and `preflight authorization`
+before requesting a deployment. Preflight only inspects the runtime reference,
+local image identity and running container health. Its result is a snapshot.
+Deployment checks identity again under the operator lock and after pulling.
+If the current service uses an image ID, stop. Verify the corresponding
+registry artifact independently and establish an approved immutable baseline
+before proceeding. Never substitute a previous rollback target for that image.
+
+Use the [operator preconditions](../../docs/ADR-027-CD63-RELEASE-PREFLIGHT.md)
+for the refresh profile. Keep the switch off until full guard validation passes.
