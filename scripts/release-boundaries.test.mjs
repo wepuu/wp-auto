@@ -43,3 +43,18 @@ test('both the new image and the saved rollback reference require repository dig
   }
   assert.ok(script.includes('valid_image "$target" || fail "rollback_image_reference"'));
 });
+
+test('self-hosted fonts ship with their copyright and license in the platform package', () => {
+  const assets = 'packages/platform-ui/assets/';
+  for (const [font, notice, owner] of [
+    ['inter.woff2', 'Inter-LICENSE.txt', '2016 The Inter Project Authors'],
+    ['dm-mono.woff2', 'DM-Mono-LICENSE.txt', '2020 The DM Mono Project Authors'],
+  ]) {
+    assert.equal(readFileSync(assets + font).toString('ascii', 0, 4), 'wOF2');
+    const license = readFileSync(assets + notice, 'utf8');
+    assert.ok(license.startsWith('Copyright ' + owner));
+    assert.ok(license.includes('SIL OPEN FONT LICENSE Version 1.1'));
+    assert.ok(license.includes('PERMISSION & CONDITIONS'));
+    assert.ok(license.includes('DISCLAIMER'));
+  }
+});
