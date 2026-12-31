@@ -1,0 +1,43 @@
+{
+  "inputs": "b4982840752edd4e31cf4fc2127c66483e4b0292665149ef5be861a4c40fed3e",
+  "assets": {
+    "brandIcon.svg": "02e3d8330bf0dbad2b23d8486d59e1f894215fb2584f6854ae8758d312a92822",
+    "wpCore.webp": "cddf83a4a248bed069010646eebcbca998e4001897d7b048068b97ea53d1023e",
+    "inter.woff2": "c48283e663da2b765cd8a2ea4823c5e36a3adf48b94455e8df71078563ca37ea"
+  },
+  "progress": {
+    "platform": {
+      "project": "platform",
+      "stage": "local",
+      "summary": "真实 Desktop 与 Chrome 本地复测通过。显式只读离线授权、到期自动刷新和撤销后拒绝均已验证，仅隔离环境启用。",
+      "next": "单独评审非测试环境的离线授权策略及并发撤销。"
+    },
+    "connector": {
+      "project": "connector",
+      "stage": "local",
+      "summary": "正式插件在隔离站点通过真实 Codex Desktop 本地任务的健康检查、刷新后访问和撤销拒绝。544 项单测及全量 lint 通过。",
+      "next": "另行验证第三方主题兼容性。"
+    }
+  },
+  "revision": "1ed55f2669b90c6e2ee65a4b39cb97a20d4df559b52c787eacb8072b77f31cdb",
+  "outputs": {
+    "platform": {
+      "packages/platform-ui/assets/console.css": "83619152383fa8ac950ca068104dd4500a07c777f28dfc586567b5cb578b85f2",
+      "packages/platform-ui/src/flow.ts": "1aedc4dca82d11a7b32f400423ff0145a8cbe9572537c40647430bd857bdd4f2",
+      "packages/platform-ui/src/messages.ts": "493bd461e5b89c2ff40fa89790a7ec61490dd3eccf52d0ef9ebaaadf8fb2817e",
+      "docs/COORDINATION.md": "09a9bf5c43aad1ac08041fbb1172384d8a427e5d1f62ba30641daa75faa30c91"
+    },
+    "connector": {
+      "src/Admin/assets/connector.css": "634df65496a043f0f6b61c283938ea204b32214b6bedce1072a1cb97c39b226b",
+      "src/review.css": "634df65496a043f0f6b61c283938ea204b32214b6bedce1072a1cb97c39b226b",
+      "src/Admin/Vocabulary.php": "ca4bbdfd481e4fef703670bf6b55891eb034a08adbe683fca9f4b8106833246e",
+      "tools/wp-auto-shared/design.json": "1905dbcbebedfd051b5290088577f04939eafc522cbf928b73e2f7f0199a1b53",
+      "tools/wp-auto-shared/words.json": "0837511250746be7655bab580603b6c4a85e6bb79675e8f7b3eb60a794eecf7c",
+      "tools/wp-auto-shared/api.json": "9d9425991eda1a3539e56a27b1db22e0152d03a531d965177465a3a92caffd11",
+      "tools/wp-auto-shared/verify.mjs": "ba96a0e6c4b9668bd509edb3adac0bd973854148cc8ced3c1fc356a99b2cdd2a",
+      "tools/wp-auto-shared/render.mjs": "703e2eccd0d8e598e4aea68b754439d60506d5b52902ddffdf444d3759c97e9d",
+      "tools/wp-auto-shared/sync.mjs": "61267e6c3cd5ae7c0934ec7be1ebbeea1cc5009a304c73ede48fca941400055b",
+      "docs/COORDINATION.md": "09a9bf5c43aad1ac08041fbb1172384d8a427e5d1f62ba30641daa75faa30c91"
+    }
+  }
+}

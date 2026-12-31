@@ -8,6 +8,6 @@
   "dependencies": {
     "@wepuu/key-custody": "workspace:*",
     "oidc-provider": "9.12.2",
-    "zod": "4.6.5"
+    "zod": "4.6.6"
   }
 }

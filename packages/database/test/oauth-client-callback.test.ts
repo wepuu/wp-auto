@@ -120,6 +120,21 @@ test('P3-B1 callback registration is atomic, idempotent and leaves the existing 
     (await repository.loadActivePublicClients()).find((client) => client.clientId === P3B1_CODEX_CLIENT_ID),
     { clientId: P3B1_CODEX_CLIENT_ID, redirectUris: [P3B1_CODEX_STABLE_REDIRECT_URI, callbackUri] }
   );
+  const cli = 'http://127.0.0.1/callback/Cli_1234-abC';
+  const register = () => repository.updateP3b1CliCallback(callbackUri, cli, 'register');
+  const updates = await Promise.all([register(), register()]);
+  assert.deepEqual(updates.map(r => r.changed).sort(), [false, true]);
+  assert.ok(updates.every(r => r.redirectCount === 3));
+  assert.deepEqual((await repository.loadActivePublicClients()).find(c => c.clientId === P3B1_CODEX_CLIENT_ID)?.redirectUris,
+    [P3B1_CODEX_STABLE_REDIRECT_URI, callbackUri, cli]);
+  await assert.rejects(repository.updateP3b1CliCallback(callbackUri, callbackUri, 'register'), /duplicate/u);
+  await assert.rejects(repository.updateP3b1CliCallback(callbackUri, cli + 'x', 'register'), /conflict/u);
+  await assert.rejects(repository.updateP3b1CliCallback(callbackUri + 'x', cli, 'remove'), /conflict/u);
+  await assert.rejects(repository.removeP3b1CodexDesktopCallback(callbackUri), /conflict/u);
+  assert.equal((await repository.updateP3b1CliCallback(callbackUri, cli, 'remove')).changed, true);
+  assert.equal((await repository.updateP3b1CliCallback(callbackUri, cli, 'remove')).changed, false);
+  assert.deepEqual((await repository.loadActivePublicClients()).find(c => c.clientId === P3B1_CODEX_CLIENT_ID)?.redirectUris,
+    [P3B1_CODEX_STABLE_REDIRECT_URI, callbackUri]);
   assert.deepEqual((await admin.query<GrantSnapshot>(
     `SELECT id, status, scopes, updated_at, revocation_reason
      FROM platform.grants WHERE tenant_id = $1 AND id = $2`,

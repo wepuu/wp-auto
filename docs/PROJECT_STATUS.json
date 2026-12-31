@@ -1,0 +1,6 @@
+{
+  "project": "platform",
+  "stage": "local",
+  "summary": "真实 Desktop 与 Chrome 本地复测通过。显式只读离线授权、到期自动刷新和撤销后拒绝均已验证，仅隔离环境启用。",
+  "next": "单独评审非测试环境的离线授权策略及并发撤销。"
+}

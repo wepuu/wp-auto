@@ -12,6 +12,6 @@
     "@wepuu/oauth-provider": "workspace:*",
     "@wepuu/pairing": "workspace:*",
     "@wepuu/platform-ui": "workspace:*",
-    "zod": "4.6.5"
+    "zod": "4.6.6"
   }
 }

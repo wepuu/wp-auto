@@ -91,3 +91,21 @@ test('product shell carries keyboard, landmark, mobile and reduced-motion afford
   assert.match(UI_STYLES, /prefers-reduced-motion:no-preference/u);
   assert.match(UI_STYLES, /@media\(max-width:800px\)/u);
 });
+
+test('language switcher exposes two accessible choices and escapes localized metadata', () => {
+  const deployment = loadPublicDeploymentConfig({ WEPUU_DEPLOYMENT_MODE: 'test' });
+  const page = renderShell({
+    title: 'Overview', eyebrow: 'Security', active: 'overview', deployment, body: '<h1>Overview</h1>',
+    tenantId: 'workspace', role: 'owner',
+    searchItems: [{ label: 'client', chinese: 'client" data-untrusted="value<svg>', href: '/app' }]
+  });
+  assert.match(page, /<html lang="en">/u);
+  assert.equal(page.match(/role="menuitemradio"/gu)?.length, 2);
+  assert.match(page, /aria-checked="true" value="en"/u);
+  assert.match(page, /aria-checked="false" value="zh-CN"/u);
+  assert.match(page, /data-zh="概览">Overview/u);
+  assert.match(page, /data-zh="所有者">owner/u);
+  assert.match(page, /data-zh="client&quot; data-untrusted=&quot;value&lt;svg&gt;"/u);
+  assert.doesNotMatch(page, /" data-untrusted="/u);
+  assert.match(page, /src="\/assets\/console\/language\.js"/u);
+});

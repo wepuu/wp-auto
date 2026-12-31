@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { chineseLabel } from './messages.js';
 import { z } from 'zod';
 
 const DeploymentModeSchema = z.enum(['local', 'test', 'staging', 'production']);
@@ -186,37 +187,147 @@ body{overflow-x:hidden}button,.button{font-family:inherit;font-size:1rem;font-we
 :root{--ink:#121212;--cloud:#f5f5f3;--trust:#287b58;--signal:#202020;--caution:#a85d08;--fault:#b42318;--muted:#737373;--line:#deded9;--paper:#fff;--accent:#f47721;--shadow:0 18px 50px rgba(0,0,0,.06);font-family:Inter,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.app-shell{grid-template-columns:16.5rem minmax(0,1fr)}.side{background:#101011;border-right:1px solid #252527;padding:1.7rem 1.25rem}.brand{font-size:1.15rem;letter-spacing:-.04em}.brand-word{align-items:center;display:flex;gap:.7rem}.brand-word b{background:var(--accent);border-radius:.35rem;color:#111;display:grid;height:2rem;place-items:center;width:2rem}.brand-mark{display:none}.side nav{display:grid;gap:.3rem;margin-top:3.2rem}.side nav a{border:0;border-radius:.45rem;color:#a9a9ad;font-size:.9rem;font-weight:650;padding:.72rem .85rem}.side nav a:hover{background:#1b1b1d;color:#fff}.side nav a[aria-current="page"]{background:#fff;border:0;color:#111}.side-meta{font-size:.64rem}.page{background:var(--cloud)}.topbar{background:#fff;min-height:4.25rem;padding:.85rem clamp(1.25rem,3vw,3rem)}.tenant-label{color:#555;font-family:inherit;font-size:.76rem;letter-spacing:.05em}.content{max-width:94rem;padding:clamp(1.5rem,3vw,3rem)}.eyebrow{color:var(--accent);font-family:inherit;font-size:.7rem;letter-spacing:.12em}.content>h1{font-size:clamp(2.35rem,4vw,4.6rem);max-width:13ch}.panel{border-radius:.7rem;box-shadow:none}.panel:hover{border-color:#c5c5bf}.status{border:1px solid currentColor;border-radius:999px;padding:.18rem .5rem}.status:before{height:.38rem;width:.38rem}.trust-dot{border-color:var(--accent)}button,.button{background:#171717;border-radius:.4rem}button:hover,.button:hover{background:#343434}.preview{background:#fff4ea;border-color:#f2c39f;color:#8a430e}.interaction{background:#efefec;grid-template-columns:minmax(0,38rem) minmax(18rem,30rem);gap:0;justify-content:center}.interaction:after{align-items:flex-end;align-self:center;background:#111;border-radius:0 .75rem .75rem 0;color:#fff;content:"Identity at auth. Work at app. MCP data travels direct to WordPress.";display:flex;font-size:clamp(1.45rem,3vw,2.65rem);font-weight:750;letter-spacing:-.045em;line-height:1.08;min-height:34rem;padding:clamp(2rem,5vw,4rem)}.interaction-card{align-self:center;border:0;border-radius:.75rem 0 0 .75rem;box-shadow:0 24px 80px rgba(0,0,0,.1);min-height:34rem;padding:clamp(2rem,5vw,4rem)}.auth-form input{border-color:#c5c5c0;border-radius:.4rem}.auth-form input:focus{border-color:#111}.footer{font-size:.75rem}@media(max-width:900px){.interaction{display:block;padding:1rem}.interaction:after{display:none}.interaction-card{border-radius:.75rem;min-height:0}}@media(max-width:800px){body,.app-shell,.page,.content{max-width:100vw}.app-shell{display:block}.side{max-width:100vw;overflow:hidden;padding:1rem}.side nav{display:flex;margin-top:1rem;max-width:100%;overflow-x:auto;overflow-y:hidden}.side nav a{flex:0 0 auto;white-space:nowrap}.page,.content,.grid,.panel{min-width:0;width:100%}.content{padding:1.5rem}.content>h1{font-size:clamp(2.15rem,11vw,2.6rem);overflow-wrap:anywhere}.lede{max-width:100%;overflow-wrap:anywhere}.topbar{min-height:3.8rem}}
 `;
 
+export { chineseLabel };
+export { sharedCopy, permissionCopy, flowCopy } from './messages.js';
+
 export interface ShellOptions {
   readonly title: string;
   readonly eyebrow: string;
   readonly active: 'overview' | 'sites' | 'grants' | 'activity' | 'compatibility' | 'readiness' | 'account';
   readonly tenantId?: string;
+  readonly pendingCount?: number;
+  readonly role?: string;
+  readonly searchItems?: readonly { label: string; chinese?: string; href: string }[];
   readonly deployment: PublicDeploymentConfig;
   readonly body: string;
 }
 
 function optionalLink(url: string | undefined, label: string): string {
-  return url === undefined ? '' : `<a href="${escapeHtml(url)}" rel="noreferrer">${escapeHtml(label)}</a>`;
+  return url === undefined ? '' : `<a href="${escapeHtml(url)}" rel="noreferrer" data-zh="${escapeHtml(chineseLabel(label))}">${escapeHtml(label)}</a>`;
+}
+
+export function icon(name: string): string {
+  return `<svg class="i" aria-hidden="true"><use href="/assets/console/icons.svg?v=3#${escapeHtml(name)}"/></svg>`;
+}
+
+export const consoleAssets = {
+  'console.css': 'text/css; charset=utf-8', 'console.js': 'text/javascript; charset=utf-8',
+  'flow.js': 'text/javascript; charset=utf-8',
+  'language.js': 'text/javascript; charset=utf-8',
+  'brandIcon.svg': 'image/svg+xml', 'icons.svg': 'image/svg+xml', 'waves.svg': 'image/svg+xml',
+  'wpCore.webp': 'image/webp', 'lockArt.webp': 'image/webp', 'linkArt.webp': 'image/webp',
+  'inter.woff2': 'font/woff2', 'dm-mono.woff2': 'font/woff2'
+};
+export function consoleAssetUrl(file: keyof typeof consoleAssets): URL {
+  return new URL(file.endsWith('.js') ? '../dist/' + file : '../assets/' + file, import.meta.url);
+}
+
+const consoleHead = `<meta name="color-scheme" content="dark"><link rel="icon" href="/assets/console/brandIcon.svg">
+  <link rel="stylesheet" href="/assets/console/console.css?v=3">
+  <script type="module" src="/assets/console/language.js"></script>`;
+const brand = '<img src="/assets/console/brandIcon.svg" width="34" height="26" alt="">WP-Auto';
+
+const languageMenu = `<div class="language">
+  <button type="button" id="localeButton" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="language-menu"
+    title="Language" data-zh-title="界面语言" aria-label="Language, English" data-zh-aria-label="界面语言，简体中文">
+    ${icon('globe')}<span class="language-name" data-zh="简体中文">English</span><span class="language-code" data-zh="简中">EN</span>${icon('down')}
+  </button>
+  <div id="language-menu" role="menu" aria-labelledby="language-title" hidden>
+    <div id="language-title" data-zh="界面语言">Language</div>
+    <button type="button" role="menuitemradio" aria-checked="true" value="en" tabindex="-1"><span lang="en">English</span>${icon('check')}</button>
+    <button type="button" role="menuitemradio" aria-checked="false" value="zh-CN" tabindex="-1"><span lang="zh-CN">简体中文</span>${icon('check')}</button>
+  </div>
+</div>`;
+
+/** Shared chrome for the standalone WordPress and OAuth ceremonies. */
+export function renderFlowPage(input: Readonly<{
+  title: string;
+  titleZh: string;
+  connection: 'pairing' | 'client' | 'account';
+  card: string;
+}>): string {
+  const wp = `<span class="mark-wp">${icon('wp')}</span>`;
+  const platform = '<span class="mark-brand"><img src="/assets/console/brandIcon.svg" width="34" alt=""></span>';
+  const left = input.connection === 'pairing' ? wp : `<span>${icon(input.connection === 'account' ? 'account' : 'mcp')}</span>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title data-zh="${escapeHtml(input.titleZh)}">${escapeHtml(input.title)}</title>${consoleHead}</head>
+    <body class="flow-page">
+      <header class="spread"><div class="brand">${brand}</div>${languageMenu}</header>
+      <main><section class="panel flow-card" aria-labelledby="flow-heading">
+        <div class="flow-mark" aria-hidden="true">${left}<i></i>${icon('link')}<i></i>${input.connection === 'client' ? wp : platform}</div>
+        ${input.card}
+      </section></main>
+      <footer>${icon('shield')}<span data-zh="WP-Auto 仅负责身份认证与权限管理。">WP-Auto handles only authentication and permissions.</span></footer>
+    </body></html>`;
 }
 
 export function renderShell(options: ShellOptions): string {
-  const tenantPath = options.tenantId === undefined ? undefined : `/app/tenants/${encodeURIComponent(options.tenantId)}`;
-  const nav = tenantPath === undefined
-    ? ([
-        ['compatibility', '/app/compatibility', 'Compatibility'], ['readiness', '/app/readiness', 'Readiness'],
-        ['account', '/app/account', 'Account']
-      ] satisfies readonly (readonly [ShellOptions['active'], string, string])[])
-      .map(([key, href, label]) => `<a href="${href}"${options.active === key ? ' aria-current="page"' : ''}>${label}</a>`).join('')
-    : ([
-        ['overview', tenantPath, 'Overview'], ['sites', `${tenantPath}/sites`, 'Sites'],
-        ['grants', `${tenantPath}/grants`, 'Grants'], ['activity', `${tenantPath}/activity`, 'Activity'],
-        ['compatibility', '/app/compatibility', 'Compatibility'], ['readiness', '/app/readiness', 'Readiness'],
-        ['account', '/app/account', 'Account']
-      ] satisfies readonly (readonly [ShellOptions['active'], string, string])[])
-      .map(([key, href, label]) => `<a href="${href}"${options.active === key ? ' aria-current="page"' : ''}>${label}</a>`).join('');
-  const preview = options.deployment.deploymentMode === 'local' || options.deployment.deploymentMode === 'test'
-    ? '<span class="preview">Preview configuration</span>' : '';
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(options.title)} · ${escapeHtml(options.deployment.productName)}</title><link rel="stylesheet" href="/assets/wepuu-v1.css"></head><body><a class="skip-link" href="#main">Skip to content</a><div class="app-shell"><aside class="side"><div class="brand"><span class="brand-word"><b aria-hidden="true">W</b>${escapeHtml(options.deployment.productName)}</span></div><nav aria-label="Primary">${nav}</nav><div class="side-meta">Control plane only<br>MCP data travels direct</div></aside><div class="page"><header class="topbar"><div class="tenant-label">${options.tenantId === undefined ? 'Platform account' : `Workspace ${escapeHtml(options.tenantId.slice(0, 8))}`}</div>${preview}</header><main class="content" id="main"><p class="eyebrow">${escapeHtml(options.eyebrow)}</p>${options.body}<footer class="footer"><span>${escapeHtml(options.deployment.legalProviderName)}</span><span>Data region: ${escapeHtml(options.deployment.dataRegionLabel)}</span>${optionalLink(options.deployment.termsUrl, 'Terms')}${optionalLink(options.deployment.privacyUrl, 'Privacy')}${optionalLink(options.deployment.supportUrl, 'Support')}${optionalLink(options.deployment.statusUrl, 'Status')}</footer></main></div></div></body></html>`;
+  const { tenantId, deployment, active } = options;
+  const root = tenantId === undefined ? '/app' : `/app/tenants/${encodeURIComponent(tenantId)}`;
+  const pending = options.pendingCount ?? 0;
+  const workspace = tenantId === undefined ? 'Workspaces' : `Workspace ${escapeHtml(tenantId.slice(0, 8))}`;
+  const navItem = (key: ShellOptions['active'], url: string, glyph: string, label: string): string =>
+    `<a class="navlink" href="${url}" title="${label}" data-zh-title="${chineseLabel(label)}" aria-label="${label}" data-zh-aria-label="${chineseLabel(label)}"${key === active ? ' aria-current="page"' : ''}>
+      ${icon(glyph)}<span data-zh="${chineseLabel(label)}">${label}</span>${key === 'grants' && pending ? `<b class="count">${String(pending)}</b>` : ''}</a>`;
+  const preview = deployment.deploymentMode === 'local' || deployment.deploymentMode === 'test';
+  const items = (options.searchItems ?? []).map(({ label, chinese, href }) =>
+    `<a href="${escapeHtml(href)}"${chinese ? ` data-zh="${escapeHtml(chinese)}"` : ''}>${escapeHtml(label)}</a>`).join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title data-zh="${escapeHtml(chineseLabel(options.title))} · ${escapeHtml(deployment.productName)}">${escapeHtml(options.title)} · ${escapeHtml(deployment.productName)}</title>${consoleHead}
+    <script type="module" src="/assets/console/console.js?v=2"></script></head>
+    <body><a class="skip-link" href="#main" data-zh="跳至正文">Skip to content</a>
+    <aside class="side" id="navigation">
+      <div class="spread brandrow"><a class="brand" href="${root}">${brand}</a>
+        <button class="tool collapse" aria-label="Collapse navigation" aria-expanded="true" aria-controls="navigation">${icon('panel')}</button>
+        <button class="tool close-nav" aria-label="Close navigation" data-zh-aria-label="关闭导航">${icon('x')}</button></div>
+      <nav aria-label="Primary" data-zh-aria-label="主导航">
+        <div class="navgroup"><span class="section-label" data-zh="工作空间">Workspace</span>
+          ${navItem('overview', root, 'grid', 'Overview')}
+          ${tenantId === undefined ? '' : navItem('sites', root + '/sites', 'globe', 'Sites') +
+          navItem('grants', root + '/grants', 'key', 'Authorizations') + navItem('activity', root + '/activity', 'health', 'Security activity')}
+        </div><div class="navgroup">
+          ${navItem('compatibility', '/app/compatibility', 'apps', 'AI compatibility')}
+          ${navItem('readiness', '/app/readiness', 'rocket', 'Readiness')}
+          ${navItem('account', '/app/account', 'settings', 'Account settings')}
+        </div>
+      </nav>
+      <div class="sidefoot">
+        <div class="learn"><h3 data-zh="快速上手">Getting started</h3><p data-zh="了解如何连接 WordPress 网站并授权 AI 客户端。">Connect WordPress and grant access to an AI client.</p>
+          <a href="#guide" data-zh=" 查看指南">${icon('book')} View guide</a></div>
+        <a class="user" href="/app/account" aria-label="Account settings" data-zh-aria-label="账户设置"><span class="avatar"></span>
+          <span data-zh="我的账户">My account<small data-zh="${escapeHtml(chineseLabel(options.role ?? 'Workspaces'))}">${escapeHtml(options.role ?? 'Workspaces')}</small></span>${icon('dots')}</a>
+      </div>
+    </aside>
+    <button class="scrim" aria-label="Dismiss menu" data-zh-aria-label="关闭菜单" tabindex="-1"></button>
+    <div class="screen"><header><div class="spread bar">
+      <button class="tool menu" aria-label="Open navigation" data-zh-aria-label="打开导航" aria-controls="navigation" aria-expanded="false">${icon('menu')}</button>
+      <a href="/app/account" class="workspace" title="Switch workspace" data-zh-title="切换工作空间"><span>${icon('layers')}</span><b data-zh="${tenantId === undefined ? '工作空间' : '工作空间 ' + escapeHtml(tenantId.slice(0, 8))}">${workspace}</b>${icon('down')}</a>
+      <div class="tools"><button class="quick" aria-label="Search workspace" data-zh-aria-label="搜索工作空间">${icon('search')}<span data-zh="搜索">Search</span><kbd>Ctrl K</kbd></button>
+        ${preview ? `<span class="preview" data-zh=" 预览" title="Preview configuration" data-zh-title="预览配置">${icon('display')} Preview</span>` : ''}
+        ${languageMenu}
+        <a class="tool" href="#guide" aria-label="Getting started" data-zh-aria-label="快速上手">${icon('help')}</a>
+        ${tenantId === undefined ? '' : `<a class="tool${pending ? ' notified' : ''}" href="${root}/grants?status=pending" data-zh-aria-label="待处理授权（${String(pending)}）" aria-label="Pending requests (${String(pending)})">${icon('bell')}</a>`}
+      </div></div></header>
+      <main class="content" id="main">${options.body}
+        <footer><span data-zh="MCP 数据直连 WordPress">MCP data travels direct</span><span data-zh="${escapeHtml(chineseLabel(deployment.legalProviderName))}">${escapeHtml(deployment.legalProviderName)}</span>
+          <span data-zh="数据存储地区：${escapeHtml(chineseLabel(deployment.dataRegionLabel))}">Data region: ${escapeHtml(deployment.dataRegionLabel)}</span>
+          ${optionalLink(deployment.termsUrl, 'Terms')}${optionalLink(deployment.privacyUrl, 'Privacy')}
+          ${optionalLink(deployment.supportUrl, 'Support')}${optionalLink(deployment.statusUrl, 'Status')}</footer>
+      </main>
+    </div>
+    <dialog id="search" aria-labelledby="search-title"><div class="spread"><h2 id="search-title" data-zh="搜索工作空间">Search workspace</h2>
+      <form method="dialog"><button class="tool" aria-label="Close search" data-zh-aria-label="关闭搜索">${icon('x')}</button></form></div>
+      <input type="search" aria-label="Search pages, sites and clients" data-zh-aria-label="搜索页面、网站和客户端" placeholder="Search pages, sites and clients" data-zh-placeholder="搜索页面、网站和客户端" autocomplete="off">
+      <div class="results">${items}</div><p role="status" hidden data-zh="没有匹配的结果。">No matches found.</p></dialog>
+    <section class="guide" id="guide" aria-labelledby="guide-title">
+      <div class="spread"><h2 id="guide-title" data-zh="连接 WordPress 网站">Connect a WordPress site</h2><a class="tool" href="#main" aria-label="Close guide" data-zh-aria-label="关闭指南">${icon('x')}</a></div>
+      <img alt="" src="/assets/console/linkArt.webp" loading="lazy">
+      <ol><li data-zh="使用管理员账户在 WordPress 中启用 WP-Auto 连接器。">As an administrator, enable the WP-Auto connector in WordPress.</li>
+        <li data-zh="从 WordPress 发起连接，确认网站和工作空间。">Start the connection in WordPress and confirm the site and workspace.</li>
+        <li data-zh="打开已连接的网站，将完整的 MCP 资源地址复制到 AI 客户端，然后核对请求的权限。">Open the connected site, copy its exact MCP resource into your AI client and review the requested permissions.</li></ol>
+      <a class="button" href="${tenantId === undefined ? root : root + '/sites'}" data-zh="查看网站">View sites</a>
+    </section>
+    </body></html>`;
 }
 
 export function renderInteractionPage(input: Readonly<{
@@ -224,6 +335,15 @@ export function renderInteractionPage(input: Readonly<{
   heading: string;
   message: string;
   content?: string;
+  accountPage?: boolean;
 }>): string {
+  if (input.accountPage) {
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+      <title data-zh="${escapeHtml(chineseLabel(input.title))}">${escapeHtml(input.title)}</title>${consoleHead}</head>
+      <body class="login"><div class="spread"><div class="brand">${brand}</div>${languageMenu}</div><main>
+      <div class="art"><img src="/assets/console/lockArt.webp" alt=""></div>
+      <section><h1 data-zh="${escapeHtml(chineseLabel(input.heading))}">${escapeHtml(input.heading)}</h1><p class="lede" data-zh="${escapeHtml(chineseLabel(input.message))}">${escapeHtml(input.message)}</p>${input.content ?? ''}</section>
+      </main></body></html>`;
+  }
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(input.title)}</title><link rel="stylesheet" href="/assets/wepuu-v1.css"></head><body class="interaction"><main class="interaction-card"><p class="eyebrow">Secure connection</p><h1>${escapeHtml(input.heading)}</h1><p class="lede">${escapeHtml(input.message)}</p>${input.content ?? ''}</main></body></html>`;
 }

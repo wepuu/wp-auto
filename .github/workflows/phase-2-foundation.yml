@@ -1,6 +1,7 @@
 name: Phase 2 Platform
 
 on:
+  workflow_call:
   workflow_dispatch:
   pull_request:
   push:
@@ -36,6 +37,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 26.7.0
+      - name: Verify local WP-Auto shared snapshot
+        run: node wp-auto-shared/sync.mjs local
       - name: Enable pinned pnpm
         run: npm install --global pnpm@11.19.0
       - name: Install foundation dependencies

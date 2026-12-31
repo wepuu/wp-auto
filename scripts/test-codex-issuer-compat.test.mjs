@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import {
   createMockAuthorizationServer,
@@ -8,6 +10,7 @@ import {
   parseArguments,
   publicEvidence,
   withBoundedProcess,
+  writeProbeProfile,
 } from './test-codex-issuer-compat.mjs';
 
 test('client probe requires an explicit absolute executable and accepts no network target override', () => {
@@ -106,4 +109,18 @@ test('public probe evidence excludes callback, token, URL and captured process o
   assert.ok(!JSON.stringify(evidence).includes('SECRET'));
   assert.deepEqual(Object.keys(evidence), ['version', 'executableSha256', 'mode', 'scenario', 'callbackShape',
     'success', 'tokenRequests', 'passed', 'failureClass']);
+});
+
+test('issuer probe pins loopback, file-only credentials and never replaces a profile', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'wepuu-issuer-profile-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const base = 'http://127.0.0.1:52345';
+  await assert.rejects(writeProbeProfile(home, 'https://external.invalid', '/callback'), /mock_profile_invalid/u);
+  await assert.rejects(writeProbeProfile(home, base, '/other'), /mock_profile_invalid/u);
+  await writeProbeProfile(home, base, '/callback');
+  await assert.rejects(writeProbeProfile(home, base, '/callback'), { code: 'EEXIST' });
+  const profile = await readFile(path.join(home, 'config.toml'), 'utf8');
+  assert.ok(profile.includes('mcp_oauth_credentials_store="file"'));
+  assert.ok(profile.includes('oauth.callback_url="http://127.0.0.1/callback"'));
+  assert.ok(profile.includes('oauth_resource="' + base + '/mcp"'));
 });

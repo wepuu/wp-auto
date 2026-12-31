@@ -3,6 +3,7 @@ import test from 'node:test';
 import { GrantService } from '@wepuu/pairing';
 import {
   Database,
+  GrantViewRepository,
   P3A_LIFECYCLE_TEST_CLIENT_ID,
   P3A_LIFECYCLE_TEST_REDIRECT_URI,
   PostgresGrantClaimsResolver,
@@ -182,6 +183,60 @@ test('revoked Grant permits same-tuple re-consent without reviving old tokens', 
     clientId: P3A_LIFECYCLE_TEST_CLIENT_ID,
     resource
   }), undefined);
+
+  await t.test('normal platform cancellation releases an expired pending Grant without reviving history', async () => {
+    const expiredService = new GrantService({
+      repository: grants,
+      signer: { sign: () => Promise.resolve('signed-expired-consent-request') },
+      platformIssuer: 'https://auth.example.test',
+      challengeFactory: () => 'B'.repeat(43),
+      now: () => new Date(Date.now() - 180_000)
+    });
+    const pending = await expiredService.begin({
+      tenantId, grantId: 'grant_RECONSENT03', siteId, subjectId: accountId,
+      clientId: P3A_LIFECYCLE_TEST_CLIENT_ID, scopes: ['mcp:read'], resource,
+      consentVersion: '1', idempotencyKey: 'idempotency_RECONSENT_CREATE_03'
+    });
+    const pendingState = await admin.query<{ status: string; expired: boolean }>(
+      'SELECT status, consent_expires_at <= now() AS expired FROM platform.grants WHERE tenant_id = $1 AND id = $2',
+      [tenantId, pending.grantId]
+    );
+    assert.deepEqual(pendingState.rows[0], { status: 'pending', expired: true });
+    const views = new GrantViewRepository();
+    assert.equal(await database.withTenant({ ...context, accountId: 'account_UNRELATED' },
+      client => views.revoke(client, tenantId, pending.grantId)), false);
+    assert.equal(await database.withTenant({ ...context, tenantId: '44444444-4444-4444-8444-444444444444' },
+      client => views.revoke(client, tenantId, pending.grantId)), false);
+    assert.equal(await database.withTenant(context,
+      client => views.revoke(client, tenantId, pending.grantId)), true);
+    assert.equal(await database.withTenant(context,
+      client => views.revoke(client, tenantId, pending.grantId)), false);
+    const cancelled = await admin.query<{ status: string; revocation_reason: string }>(
+      'SELECT status, revocation_reason FROM platform.grants WHERE tenant_id = $1 AND id = $2',
+      [tenantId, pending.grantId]
+    );
+    assert.deepEqual(cancelled.rows[0], { status: 'revoked', revocation_reason: 'platform_user_revoked' });
+    const events = await admin.query<{ event_type: string; reason: string }>(
+      'SELECT event_type, reason FROM oauth.revocation_outbox WHERE grant_id = $1', [pending.grantId]
+    );
+    assert.deepEqual(events.rows, [{ event_type: 'grant', reason: 'platform_user_revoked' }]);
+    const replacement = await service.begin({
+      tenantId, grantId: 'grant_RECONSENT04', siteId, subjectId: accountId,
+      clientId: P3A_LIFECYCLE_TEST_CLIENT_ID, scopes: ['mcp:read'], resource,
+      consentVersion: '1', idempotencyKey: 'idempotency_RECONSENT_CREATE_04'
+    });
+    await grants.activate(tenantId, replacement.grantId, 'idempotency_RECONSENT_APPROVE_04', 'proof_RECONSENT04');
+    assert.deepEqual(await claims.resolve(accountId, {
+      grantId: replacement.grantId, clientId: P3A_LIFECYCLE_TEST_CLIENT_ID, resource
+    }), { tenantId, siteId, grantId: replacement.grantId });
+    for (const obsolete of [first.grantId, second.grantId, pending.grantId]) {
+      assert.equal(await claims.resolve(accountId, {
+        grantId: obsolete, clientId: P3A_LIFECYCLE_TEST_CLIENT_ID, resource
+      }), undefined);
+    }
+    assert.equal(await refresh.find(r0), undefined);
+    assert.equal(await refresh.find(r1), undefined);
+  });
 
   assert.deepEqual(await clients.suspendP3aLifecycleTestClient(), {
     changed: true,

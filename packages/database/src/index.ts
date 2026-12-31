@@ -29,6 +29,34 @@ import {
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const defaultMigrationsDirectory = resolve(packageRoot, 'migrations');
 
+const authorizationMigrations = [
+  '001_foundation.sql',
+  '002_pairing_and_grants.sql',
+  '003_account_login.sql',
+  '004_grant_reconsent.sql',
+  '005_token_lifecycle.sql',
+  '006_oauth_client_id_constraint.sql',
+  '007_deletion_lifecycle.sql',
+  '008_account_workspaces.sql',
+  '009_local_signing_custody.sql',
+  '010_better_auth_schema.sql',
+  '011_account_auth_links.sql',
+  '012_better_auth_identity_uniqueness.sql',
+  '013_email_otp_login.sql',
+  '015_email_otp_send_budget.sql',
+] as const;
+
+export type MigrationProfile = 'authorization' | 'console';
+
+export function migrationProfile(args: readonly string[]): MigrationProfile {
+  if (args.length === 1 && args[0] === 'migrate') return 'authorization';
+  if (args.length === 2 && args[0] === 'migrate') {
+    if (args[1] === '--profile=authorization') return 'authorization';
+    if (args[1] === '--profile=console') return 'console';
+  }
+  throw new Error('usage: migrate [--profile=authorization|--profile=console]');
+}
+
 export interface DatabaseOptions {
   readonly connectionString: string;
   readonly applicationName: string;
@@ -52,7 +80,12 @@ export class Database {
     this.#migrationsDirectory = options.migrationsDirectory ?? defaultMigrationsDirectory;
   }
 
-  async migrate(): Promise<void> {
+  async migrate(profile?: MigrationProfile): Promise<void> {
+    const available = (await readdir(this.#migrationsDirectory))
+      .filter((name) => /^\d+_[a-z0-9_]+\.sql$/u.test(name)).sort();
+    const names = profile === undefined ? available : profile === 'console'
+      ? [...authorizationMigrations, '014_console_auth_boundary.sql'] : authorizationMigrations;
+    if (names.some(name => !available.includes(name))) throw new Error('migration_profile_incomplete');
     const client = await this.#pool.connect();
     try {
       await client.query('BEGIN');
@@ -62,9 +95,6 @@ export class Database {
         sha256 text NOT NULL,
         applied_at timestamptz NOT NULL DEFAULT now()
       )`);
-      const names = (await readdir(this.#migrationsDirectory))
-        .filter((name) => /^\d+_[a-z0-9_]+\.sql$/u.test(name))
-        .sort();
       for (const name of names) {
         const sql = await readFile(resolve(this.#migrationsDirectory, name), 'utf8');
         const sha256 = createHash('sha256').update(sql).digest('hex');
@@ -231,8 +261,20 @@ export class Database {
     await this.#pool.end();
   }
 
-  async checkReady(): Promise<void> {
-    await this.#pool.query('SELECT 1');
+  async checkReady(splitOrigins = false): Promise<void> {
+    await this.withAccountAuthWriter(async client => {
+      await client.query('SELECT 1 FROM platform.account_login_transactions LIMIT 0');
+      await client.query('SELECT id FROM auth.otp_send_reservations LIMIT 0');
+      if (splitOrigins) {
+        await client.query('SELECT request_id FROM platform.console_auth_transactions LIMIT 0');
+        await client.query('SELECT session_hash FROM platform.console_sessions LIMIT 0');
+      }
+    });
+    if (splitOrigins) {
+      await this.withAccountAuthReader(async client => {
+        await client.query('SELECT session_hash FROM platform.console_sessions LIMIT 0');
+      });
+    }
   }
 
   get poolForMigrationsAndTests(): Pool {
@@ -1256,6 +1298,27 @@ const secretArtifactModels = new Set([
 export type GrantRevocationReason = 'refresh_replay' | 'token_revoked';
 export type GrantRevocationReasonResolver = () => GrantRevocationReason;
 
+// Pin the two trigger bodies from refresh-guard-v2.sql, with normalized line endings.
+export async function verifyRefreshGuard(client: PoolClient): Promise<void> {
+  await client.query('LOCK TABLE platform.grants, oauth.secret_artifacts IN ACCESS SHARE MODE');
+  const ready = await client.query(
+    `SELECT 1 FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
+      WHERE t.tgenabled IN ('O','A') AND NOT t.tgisinternal AND t.tgqual IS NULL
+        AND t.tgattr = ''::int2vector AND t.tgnargs = 0 AND p.prosecdef
+        AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+        AND p.prolang = (SELECT oid FROM pg_catalog.pg_language WHERE lanname='plpgsql')
+        AND current_setting('session_replication_role') = 'origin'
+        AND (t.tgrelid,t.tgname,t.tgfoid,t.tgtype,
+          encode(sha256(convert_to(replace(p.prosrc,chr(13),''),'UTF8')),'hex')) IN (
+          ('oauth.secret_artifacts'::regclass,'guard_refresh_v2',to_regprocedure('oauth.guard_refresh_v2()'),23,
+           '84cb656430e7bb26f4759ab24779cba3d5b97afc1f34533724c4fd162cf63758'),
+          ('platform.grants'::regclass,'expire_refresh_v2',to_regprocedure('oauth.expire_refresh_v2()'),17,
+           '5941a588721a9fe9e1b3e5bc446301816d66e0c1f328f6a2c45a6cd2e5018d76')
+        )`
+  );
+  if (ready.rowCount !== 2) throw new Error('desktop_refresh_guard_required');
+}
+
 export class PostgresOidcAdapter {
   readonly #model: string;
   readonly #database: Database;
@@ -1268,13 +1331,28 @@ export class PostgresOidcAdapter {
     database: Database,
     codec: SecretArtifactCodec,
     rateLimitCodec?: RateLimitSubjectCodec,
-    grantRevocationReason: GrantRevocationReasonResolver = () => 'token_revoked'
+    grantRevocationReason: GrantRevocationReasonResolver = () => 'token_revoked',
+    private readonly guarded = false
   ) {
     this.#model = model;
     this.#database = database;
     this.#codec = codec;
     this.#rateLimitCodec = rateLimitCodec;
     this.#grantRevocationReason = grantRevocationReason;
+  }
+
+  async #refreshWrite<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
+    try {
+      return await this.#database.withAuthorizationService(async client => {
+        if (this.guarded && this.#model === 'RefreshToken') await verifyRefreshGuard(client);
+        return operation(client);
+      });
+    } catch (error) {
+      if (this.#model === 'RefreshToken' && error instanceof Error && 'code' in error && error.code === 'WP401') {
+        throw new OAuthInvalidGrantError();
+      }
+      throw error;
+    }
   }
 
   async upsert(id: string, payload: ProviderPayload, expiresIn?: number): Promise<void> {
@@ -1297,7 +1375,7 @@ export class PostgresOidcAdapter {
     const lookup = this.#codec.current(id);
     const storedPayload = { ...payload };
     delete storedPayload['jti'];
-    await this.#database.withAuthorizationService(async (client) => {
+    await this.#refreshWrite(async (client) => {
       await client.query(
         `INSERT INTO oauth.secret_artifacts
           (model, lookup_version, artifact_hash, tenant_id, partition_kind, payload, expires_at)
@@ -1377,7 +1455,7 @@ export class PostgresOidcAdapter {
       return;
     }
     const candidates = this.#codec.candidates(id);
-    const consumed = await this.#database.withAuthorizationService(async (client): Promise<'consumed' | 'missing' | 'rate_limited' | 'replay'> => {
+    const consumed = await this.#refreshWrite(async (client): Promise<'consumed' | 'missing' | 'rate_limited' | 'replay'> => {
       for (const lookup of candidates) {
         if (this.#model === 'RefreshToken') {
           const stored = await client.query<{ payload: ProviderPayload }>(
@@ -1425,7 +1503,7 @@ export class PostgresOidcAdapter {
       return 'missing';
     });
     if (consumed === 'rate_limited') throw new Error('refresh_family_rate_limited');
-    if (consumed === 'replay') throw new OAuthInvalidGrantError();
+    if (consumed === 'replay' || (this.#model === 'RefreshToken' && consumed === 'missing')) throw new OAuthInvalidGrantError();
     if (consumed !== 'consumed') throw new Error('oauth_artifact_already_consumed');
   }
 
@@ -1469,11 +1547,12 @@ export function createOidcAdapterFactory(
   database: Database,
   codec: SecretArtifactCodec,
   rateLimitCodec?: RateLimitSubjectCodec,
-  grantRevocationReason?: GrantRevocationReasonResolver
+  grantRevocationReason?: GrantRevocationReasonResolver,
+  guarded = false
 ): new (model: string) => PostgresOidcAdapter {
   return class BoundPostgresOidcAdapter extends PostgresOidcAdapter {
     constructor(model: string) {
-      super(model, database, codec, rateLimitCodec, grantRevocationReason);
+      super(model, database, codec, rateLimitCodec, grantRevocationReason, guarded);
     }
   };
 }
@@ -2082,12 +2161,21 @@ export class PostgresOAuthClientRepository {
     return this.#updateP3b1CodexDesktopCallback(callbackUri, 'remove');
   }
 
+  async updateP3b1CliCallback(desktopUri: string, cliUri: string, operation: 'register' | 'remove'): Promise<P3b1CodexCallbackUpdate> {
+    const desktop = validateP3b1CodexDesktopCallbackUri(desktopUri);
+    if (desktop === cliUri) throw new Error('p3b1_codex_callback_duplicate');
+    return this.#updateP3b1CodexDesktopCallback(cliUri, operation, desktop);
+  }
+
   async #updateP3b1CodexDesktopCallback(
     callbackUri: string,
-    operation: 'register' | 'remove'
+    operation: 'register' | 'remove',
+    desktop?: string
   ): Promise<P3b1CodexCallbackUpdate> {
     const validatedCallback = validateP3b1CodexDesktopCallbackUri(callbackUri);
-    const targetRedirects = [P3B1_CODEX_STABLE_REDIRECT_URI, validatedCallback];
+    const previous = desktop === undefined ? [P3B1_CODEX_STABLE_REDIRECT_URI] : [P3B1_CODEX_STABLE_REDIRECT_URI, desktop];
+    const previousDigest = desktop === undefined ? P3B1_CODEX_BASELINE_METADATA_DIGEST : p3b1CodexClientMetadataDigest(previous);
+    const targetRedirects = [...previous, validatedCallback];
     const targetDigest = p3b1CodexClientMetadataDigest(targetRedirects);
     const callbackDigest = createHash('sha256').update(validatedCallback, 'utf8').digest('hex');
     const changed = await this.#database.withAuthorizationService(async (client) => {
@@ -2106,14 +2194,14 @@ export class PostgresOAuthClientRepository {
       if (row === undefined || row.registration_mode !== 'pre-registered' || row.status !== 'active') {
         throw new Error('p3b1_codex_client_conflict');
       }
-      const baseline = exactStringArray(row.redirect_uris, [P3B1_CODEX_STABLE_REDIRECT_URI])
-        && row.metadata_digest === P3B1_CODEX_BASELINE_METADATA_DIGEST;
+      const baseline = exactStringArray(row.redirect_uris, previous)
+        && row.metadata_digest === previousDigest;
       const registered = exactStringArray(row.redirect_uris, targetRedirects)
         && row.metadata_digest === targetDigest;
       if (!baseline && !registered) throw new Error('p3b1_codex_client_conflict');
       if ((operation === 'register' && registered) || (operation === 'remove' && baseline)) return false;
-      const nextRedirects = operation === 'register' ? targetRedirects : [P3B1_CODEX_STABLE_REDIRECT_URI];
-      const nextDigest = operation === 'register' ? targetDigest : P3B1_CODEX_BASELINE_METADATA_DIGEST;
+      const nextRedirects = operation === 'register' ? targetRedirects : previous;
+      const nextDigest = operation === 'register' ? targetDigest : previousDigest;
       const result = await client.query(
         `UPDATE oauth.clients
          SET redirect_uris = $2::jsonb, metadata_digest = $3, updated_at = now()
@@ -2126,8 +2214,8 @@ export class PostgresOAuthClientRepository {
     return {
       changed,
       clientId: P3B1_CODEX_CLIENT_ID,
-      redirectCount: operation === 'register' ? 2 : 1,
-      metadataDigest: operation === 'register' ? targetDigest : P3B1_CODEX_BASELINE_METADATA_DIGEST,
+      redirectCount: operation === 'register' ? (desktop === undefined ? 2 : 3) : (desktop === undefined ? 1 : 2),
+      metadataDigest: operation === 'register' ? targetDigest : previousDigest,
       callbackDigest
     };
   }
@@ -2142,7 +2230,7 @@ export const P3B1_CODEX_BASELINE_METADATA_DIGEST = 'sha256:e2e-loopback-20261009
 export interface P3b1CodexCallbackUpdate {
   readonly changed: boolean;
   readonly clientId: typeof P3B1_CODEX_CLIENT_ID;
-  readonly redirectCount: 1 | 2;
+  readonly redirectCount: 1 | 2 | 3;
   readonly metadataDigest: string;
   readonly callbackDigest: string;
 }

@@ -628,6 +628,8 @@ void test('Email OTP login protects return state and reaches Better Auth through
   const start = await app.inject({ method: 'GET', url: '/v1/account/login?return_to=%2Fv1%2Faccount%2Fsession' });
   assert.equal(start.statusCode, 200);
   assert.match(start.body, /Welcome Back/u);
+  assert.match(start.body, /data-zh="欢迎回来"/u);
+  assert.match(start.body, /id="localeButton"/u);
   assert.equal(start.headers['referrer-policy'], 'same-origin');
   assert.equal(start.body.includes('return_to'), false);
   const csrf = /name="csrf" value="([A-Za-z0-9_-]{43})"/u.exec(start.body)?.[1];
@@ -647,6 +649,9 @@ void test('Email OTP login protects return state and reaches Better Auth through
   });
   assert.equal(sent.statusCode, 200);
   assert.match(sent.body, /Check Your Inbox/u);
+  assert.match(sent.body, /data-zh="请查收邮件"/u);
+  assert.match(sent.body, /data-retry-after=/u);
+  assert.doesNotMatch(sent.body, /email-otp-v1\.js/u);
   assert.equal(transactions.boundEmail, 'user@example.test');
   assert.deepEqual(accountAuth.lastRequest, {
     method: 'POST',
@@ -726,6 +731,56 @@ void test('SSR workspace redirects unauthenticated users and renders a content-f
   assert.equal(revoked.headers.location, `/app/tenants/${tenantId}/grants`);
   assert.equal(store.revokedGrant, 'grant_00000001');
   await app.close();
+});
+
+void test('pending grant cancellation uses the existing exact-target CSRF-protected action', async () => {
+  const store = new StaticStore();
+  store.grants.push({
+    id: 'grant_PENDING01', tenantId, siteId: 'site_00000001', subjectId: 'subject_CANARY',
+    clientId: 'client_00000001', scopes: ['mcp:read'], status: 'pending', consentVersion: '1',
+    createdAt: '2026-09-16T00:00:00.000Z'
+  });
+  const app = buildControlApi({
+    identityProvider: new StaticIdentity({ accountId: 'account_12345678', authenticationTime: 1, authenticationMethod: 'oidc' }),
+    store, workspace: new StaticWorkspace(), audit: new MemoryAudit(), publicOrigin: 'https://platform.example.test'
+  });
+  try {
+    const action = `/app/tenants/${tenantId}/grants/grant_PENDING01/revoke`;
+    const list = await app.inject({ method: 'GET', url: `/app/tenants/${tenantId}/grants` });
+    const detail = await app.inject({ method: 'GET', url: `/app/tenants/${tenantId}/grants/grant_PENDING01` });
+    for (const page of [list, detail]) {
+      assert.equal(page.statusCode, 200);
+      assert.ok(page.body.includes(`method="post" action="${action}"`));
+      assert.ok(page.body.includes('Cancel pending grant'));
+      assert.equal(page.body.includes('subject_CANARY'), false);
+    }
+    const csrf = /name="csrf" value="([A-Za-z0-9_-]{43})"/u.exec(detail.body)?.[1];
+    assert.ok(csrf);
+    const cookie = String(detail.headers['set-cookie']).split(';')[0];
+    const payload = new URLSearchParams({ csrf, idempotency_key: 'idempotency_PENDING01' }).toString();
+    const wrongOrigin = await app.inject({ method: 'POST', url: action,
+      headers: { cookie, origin: 'https://evil.example.test', 'content-type': 'application/x-www-form-urlencoded' }, payload });
+    assert.equal(wrongOrigin.statusCode, 403);
+    const wrongCsrf = await app.inject({ method: 'POST', url: action,
+      headers: { cookie, origin: 'https://platform.example.test', 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ csrf: 'x'.repeat(43), idempotency_key: 'idempotency_PENDING01' }).toString() });
+    assert.equal(wrongCsrf.statusCode, 403);
+    assert.equal(store.revokedGrant, undefined);
+    const cancelled = await app.inject({ method: 'POST', url: action,
+      headers: { cookie, origin: 'https://platform.example.test', 'content-type': 'application/x-www-form-urlencoded' }, payload });
+    assert.equal(cancelled.statusCode, 303);
+    assert.equal(store.revokedGrant, 'grant_PENDING01');
+    for (const state of ['active', 'suspended', 'revoked'] as const) {
+      const target = store.grants[0];
+      assert.ok(target);
+      store.grants.splice(0, 1, { ...target, status: state });
+      const page = await app.inject({ method: 'GET', url: `/app/tenants/${tenantId}/grants/grant_PENDING01` });
+      assert.equal(page.body.includes(`method="post" action="${action}"`), state === 'active');
+      assert.equal(page.body.includes('Cancel pending grant'), false);
+    }
+  } finally {
+    await app.close();
+  }
 });
 
 void test('bootstrap failure preserves the Better Auth session and offers an idempotent retry', async () => {
@@ -1031,4 +1086,107 @@ void test('operations metrics require a dedicated token and contain no request c
   assert.equal(metrics.body.includes(token), false);
   assert.equal(metrics.body.includes('WORDPRESS_CANARY'), false);
   await app.close();
+});
+
+void test('console overview maps only active grants for the displayed site and preserves workspace isolation', async t => {
+  const store = new StaticStore();
+  const root = `/app/tenants/${tenantId}`;
+  const anonymous = buildControlApi({ identityProvider: new StaticIdentity(), store, audit: new MemoryAudit() });
+  t.after(() => anonymous.close());
+  const redirect = await anonymous.inject({ method: 'GET', url: root });
+  assert.equal(redirect.statusCode, 303);
+  assert.doesNotMatch(redirect.body, /Connection map/u);
+
+  const app = buildControlApi({
+    identityProvider: new StaticIdentity({ accountId: 'account_12345678', authenticationTime: 1, authenticationMethod: 'oidc' }),
+    store, workspace: new StaticWorkspace(), audit: new MemoryAudit(), publicOrigin: 'https://platform.example.test'
+  });
+  t.after(() => app.close());
+  const get = (url: string) => app.inject({ method: 'GET', url });
+  const other = await get('/app/tenants/018f47a8-66e9-7b24-a43d-8a84a9b3f823?mapSite=site_00000001');
+  assert.equal(other.statusCode, 404);
+  assert.equal(store.contexts.length, 0);
+  const empty = await get(root);
+  assert.match(empty.body, /No connected sites/u);
+  assert.match(empty.body, /No events/u);
+  assert.doesNotMatch(empty.body, /Healthy|Alex Chen|greatppt|class="node"/u);
+
+  const createdAt = '2026-10-07T00:00:00.000Z';
+  for (const id of ['site_00000001', 'site_00000002']) {
+    store.sites.push({ id, tenantId, displayHostname: id + '.example.test', status: 'active', protocolVersion: '1',
+      resource: `https://${id}.example.test/wp-json/wp-auto/mcp`, createdAt });
+    store.grants.push({ id: 'grant_' + id, tenantId, siteId: id, subjectId: 'subject_CANARY',
+      clientId: 'client_00000001', scopes: ['mcp:read'], status: 'active', consentVersion: '1', createdAt });
+  }
+  store.grants.push({ id: 'grant_PENDING01', tenantId, siteId: 'site_00000002', subjectId: 'subject_CANARY',
+    clientId: 'client_pending', scopes: ['mcp:read'], status: 'pending', consentVersion: '1', createdAt });
+  const overview = await get(root + '?mapSite=site_00000002');
+  assert.equal(overview.statusCode, 200);
+  assert.match(overview.body, /<span data-zh="最近结果"><i>/u);
+  assert.doesNotMatch(overview.body, /<\/\w+ data-zh/u);
+  assert.match(overview.headers['content-security-policy'] ?? '', /font-src 'self'/u);
+  assert.match(overview.body, /class="core" href="[^"]+sites\/site_00000002"/u);
+  assert.match(overview.body, /class="node" href="[^"]+grants\/grant_site_00000002"/u);
+  assert.doesNotMatch(overview.body, /class="node" href="[^"]+grants\/(grant_site_00000001|grant_PENDING01)"|subject_CANARY|<script>|style="/u);
+  assert.match(overview.body, /class="review" href="[^"]+grants\/grant_PENDING01"/u);
+  const detail = await get(root + '/grants/grant_PENDING01');
+  assert.match(detail.body, /Requested scopes/u);
+  assert.doesNotMatch(detail.body, /Approved scopes/u);
+  const list = await get(root + '/grants?status=pending');
+  assert.match(list.body, /Cancel pending grant/u);
+  assert.doesNotMatch(list.body, /Revoke grant/u);
+  const active = await get(root + '/grants?status=active');
+  assert.match(active.body, /Revoke grant/u);
+  assert.doesNotMatch(active.body, /Cancel pending grant/u);
+  assert.equal(store.revokedGrant, undefined);
+});
+
+void test('console serves only the named local UI assets with their correct content types', async t => {
+  const app = buildControlApi({ identityProvider: new StaticIdentity(), store: new StaticStore(), audit: new MemoryAudit() });
+  t.after(() => app.close());
+  for (const [file, mime] of [
+    ['console.css', 'text/css'], ['console.js', 'text/javascript'], ['language.js', 'text/javascript'], ['brandIcon.svg', 'image/svg+xml'],
+    ['icons.svg', 'image/svg+xml'], ['waves.svg', 'image/svg+xml'], ['wpCore.webp', 'image/webp'],
+    ['linkArt.webp', 'image/webp'], ['lockArt.webp', 'image/webp'], ['inter.woff2', 'font/woff2'], ['dm-mono.woff2', 'font/woff2']
+  ] as const) {
+    const response = await app.inject({ method: 'GET', url: '/assets/console/' + file });
+    assert.equal(response.statusCode, 200, file);
+    assert.equal(String(response.headers['content-type']).split(';')[0], mime);
+    assert.equal(response.headers['x-content-type-options'], 'nosniff');
+    assert.ok(response.rawPayload.length > 0);
+  }
+  assert.equal((await app.inject({ method: 'GET', url: '/assets/console/console.js.map' })).statusCode, 404);
+});
+
+void test('standalone flow pages localize every emitted result without using request data', async t => {
+  const app = buildControlApi({ identityProvider: new StaticIdentity(), store: new StaticStore(), audit: new MemoryAudit() });
+  t.after(() => app.close());
+  const get = (url: string) => app.inject({ method: 'GET', url });
+  const translator = await get('/assets/console/flow.js');
+  assert.equal(translator.statusCode, 200);
+  assert.doesNotMatch(translator.body, /fetch\(|location\.|sessionStorage|localStorage|innerHTML|\.submit\(/u);
+  for (const [route, script, heading] of [
+    ['/v1/pairing/start', 'pairing-v1', '连接 WordPress 网站'],
+    ['/v1/consent/start', 'consent-start-v1', '在 WordPress 中确认访问权限'],
+    ['/v1/consent/complete', 'consent-complete-v2', 'WordPress 授权'],
+    ['/v1/session/callback', 'console-handoff-v1', '登录工作空间']
+  ] as const) {
+    const page = await get(route + '?untrusted=NOT_FOR_DISPLAY');
+    assert.equal(page.statusCode, 200);
+    assert.equal(page.headers['cache-control'], 'no-store');
+    assert.match(page.body, /id="localeButton"/u);
+    assert.ok(page.body.includes(heading));
+    assert.match(page.body, /id="status" role="status"/u);
+    assert.match(page.body, /src="\/assets\/console\/flow\.js"/u);
+    assert.doesNotMatch(page.body, /NOT_FOR_DISPLAY|<form|type="submit"|unsafe-inline/u);
+    assert.equal(page.body.split('/assets/' + script + '.js').length, 2);
+    const handler = await get('/assets/' + script + '.js');
+    const updates = Array.from(handler.body.matchAll(/status\.textContent = ([^;]+);/gu));
+    assert.ok(updates.length > 0);
+    for (const [, expression] of updates) {
+      for (const [, message] of (expression ?? '').matchAll(/'([^']+\.)'/gu)) {
+        assert.ok(translator.body.includes(`['${message}',`), script);
+      }
+    }
+  }
 });

@@ -31,6 +31,7 @@ public on either origin.
 /opt/wpauto/secrets/signing_passphrase
 /opt/wpauto/secrets/account_auth_secrets.json
 /opt/wpauto/secrets/resend_api_key
+/opt/wpauto/secrets/email_otp_limit_hmac_key
 /opt/wpauto/legal/{terms,privacy,support,status}.html
 /opt/wpauto/backups/
 /opt/wpauto/bin/{check-health,backup-database,deploy-service}.sh
@@ -205,8 +206,13 @@ See `docs/P3B2A_SECOND_SITE_PREFLIGHT_2026-10-13.md` for current blockers.
 
 ## First-key bootstrap
 
-1. Pull the two immutable `git-<sha>` images.
-2. Start PostgreSQL only and run the database migration from one image.
+1. Resolve both approved images to repository-pinned `@sha256:<64 lowercase hex>` references. Verify the current images against the approved registry digests before a change. A tag-only current reference cannot serve as a rollback target. Stop and obtain separate approval to establish a verified baseline first.
+2. Start PostgreSQL only. Neither service image runs migrations on startup.
+   After backup and separate approval, use the image's database CLI with
+   `migrate --profile=authorization` for 001–013 and 015. The control writer requires a dedicated protected 32-byte base64url OTP budget key shared by all replicas. Follow ADR-022-EMAIL-OTP-SEND-BUDGET for rotation and outage handling. The split-origin console in
+   this template depends on 014. Under [ADR-026](../../docs/ADR-026-CLI-CALLBACK-AND-MAINLINE.md) the console profile is restricted to separately approved disposable regression databases. Keep production console cutover blocked. Never use console readiness as a migration trigger.
+   Leave WEPUU_DESKTOP_OFFLINE_CONSENT at 0 until the separate v2 guard and
+   client registration have been reviewed. See [ADR-025](../../docs/ADR-025-EXPLICIT-SCHEMA-BOOTSTRAP.md).
 3. Generate a new encrypted RSA-3072 PKCS#8 key and a separate passphrase in
    `/opt/wpauto/secrets`; do not import an AWS or old-computer key.
 4. Write the public keyring slot, publish the public JWK, and wait a real 20

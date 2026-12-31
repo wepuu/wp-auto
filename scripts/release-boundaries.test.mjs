@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+test('images launch services directly without running migrations', () => {
+  for (const [name, app] of [['Control', 'control-api'], ['Authorization', 'authorization-service']]) {
+    const text = readFileSync('deploy/' + name + '.Containerfile', 'utf8');
+    const cmd = text.split(/\r?\n/u).filter(line => line.startsWith('CMD '));
+    assert.deepEqual(cmd, ['CMD ["node", "apps/' + app + '/dist/main.js"]']);
+    assert.doesNotMatch(text, /^ENTRYPOINT|cli\.js migrate/mu);
+  }
+});
+
+test('only authorization receives the explicit default-off Desktop switch', () => {
+  const text = readFileSync('deploy/wpauto-vps/compose.yaml', 'utf8');
+  const lines = text.split(/\r?\n/u).filter(line => line.includes('DESKTOP_OFFLINE_CONSENT'));
+  assert.deepEqual(lines, ['      WEPUU_DESKTOP_OFFLINE_CONSENT: "${WEPUU_DESKTOP_OFFLINE_CONSENT:-0}"']);
+  assert.ok(text.indexOf(lines[0]) > text.indexOf('WEPUU_AUTH_PORT: 3001'));
+});
+
+test('manual publication waits for the same validation with read-only access', () => {
+  const validation = readFileSync('.github/workflows/phase-2-foundation.yml', 'utf8');
+  const publication = readFileSync('.github/workflows/publish-production-images.yml', 'utf8');
+  assert.match(validation, /^  workflow_call:$/mu);
+  assert.ok(publication.includes('  validate:\n    uses: ./.github/workflows/phase-2-foundation.yml\n  publish:\n    needs: validate\n'));
+  assert.doesNotMatch(publication.split('  publish:')[0], /packages: write|secrets: inherit/u);
+  assert.doesNotMatch(publication, /always\(\)|continue-on-error/u);
+});
+
+test('both the new image and the saved rollback reference require repository digests', () => {
+  const example = readFileSync('deploy/wpauto-vps/runtime.env.example', 'utf8');
+  const script = readFileSync('deploy/wpauto-vps/deploy-service.sh', 'utf8');
+  for (const service of ['control', 'authorization']) {
+    assert.ok(example.split(/\r?\n/u).includes(
+      'WEPUU_' + service.toUpperCase() + '_IMAGE=ghcr.io/wepuu/wp-auto-' + service + '@sha256:SET_ON_VPS',
+    ));
+  }
+  const deploy = script.split('  deploy)')[1].split('  rollback)')[0];
+  for (const ref of ['current', 'target']) {
+    const check = deploy.indexOf('valid_image "$' + ref + '" || fail');
+    assert.ok(check >= 0 && check < deploy.indexOf('docker pull'));
+    assert.ok(check < deploy.indexOf('>"$rollback_file"'));
+  }
+  assert.ok(script.includes('valid_image "$target" || fail "rollback_image_reference"'));
+});

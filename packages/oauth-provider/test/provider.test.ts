@@ -41,6 +41,11 @@ test('native loopback redirect permits only a registered 127.0.0.1 path with a d
   for (const redirect of [
     'http://localhost:53123/callback',
     'http://127.0.0.1:53123/other',
+    'http://127.1:53123/callback',
+    'http://127.0.0.1:0/callback',
+    'http://127.0.0.1:53123/other/../callback',
+    'http://127.0.0.1:53123/callback#',
+    'http://127.0.0.1:53123/callback?',
     'http://127.0.0.1:53123/callback?next=1',
     'http://user@127.0.0.1:53123/callback',
     'https://127.0.0.1:53123/callback',
@@ -48,6 +53,11 @@ test('native loopback redirect permits only a registered 127.0.0.1 path with a d
   ]) {
     const rejected = new URL(`https://auth.example.test/auth?client_id=codex-client&redirect_uri=${encodeURIComponent(redirect)}`);
     assert.equal(await allowRegisteredNativeLoopbackPort(provider, rejected), false, redirect);
+  }
+  for (const name of ['client_id', 'redirect_uri']) {
+    const duplicate = new URL(allowed);
+    duplicate.searchParams.append(name, 'other');
+    assert.equal(await allowRegisteredNativeLoopbackPort(provider, duplicate), false);
   }
   const unknown = new URL('https://auth.example.test/auth?client_id=unknown&redirect_uri=http%3A%2F%2F127.0.0.1%3A53123%2Fcallback');
   assert.equal(await allowRegisteredNativeLoopbackPort(provider, unknown), false);

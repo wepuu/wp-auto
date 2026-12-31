@@ -1,0 +1,7 @@
+# ADR-025 · Explicit database bootstrap and service readiness
+
+Local release candidate, 2027-01-01. No deployment approval. Refines the operational boundary in ADR-020 and ADR-023. No change to login, consent, tokens, connector behavior or published schemas.
+
+Both images start only their service. The operator CLI defaults to the exact authorization list 001–013. The explicit console profile additionally includes 014, which remains independently gated. Any missing file fails before migration writes. Historical checksums remain authoritative. In-process migration without a profile remains available for existing disposable regression fixtures. No startup migration, implicit grant change or automatic guard installation.
+
+Use separate migration authority, a verified backup and an approved maintenance window. Run only the approved profile. Verify its ledger and role access. Install the reviewed v2 protection separately before opting in to guarded Desktop consent. The split-origin control process checks console access under runtime roles. Guarded authorization checks the guard on readiness and on refresh writes. A failed check returns unavailable. Keep the previous compatible service and database backup for rollback. Do not roll back to an auto-migrating image, replay revocations, restore expired credentials or remove token protections. The existing production operator must separately approve any live action.

@@ -1,5 +1,7 @@
 # WePuu Platform
 
+[Shared UI and contract workflow](wp-auto-shared/README.md) · [Cross-project progress](docs/COORDINATION.md)
+
 WePuu Platform is the planned OAuth 2.1 control plane for the WePuu WordPress
 MCP connector. It handles browser authorization, site pairing, scoped grants,
 short-lived tokens, revocation, and signing-key rotation while keeping the MCP

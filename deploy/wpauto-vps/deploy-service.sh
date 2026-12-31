@@ -59,6 +59,12 @@ replace_value() {
   trap - RETURN
 }
 
+valid_image() {
+  local ref="$1" digest
+  digest="${ref#"${repository}@sha256:"}"
+  [[ "$ref" == "${repository}@sha256:${digest}" && "$digest" =~ ^[0-9a-f]{64}$ ]]
+}
+
 rollback_file="${rollback_dir}/${service}.image"
 current="$(read_value)"
 
@@ -66,9 +72,9 @@ case "$action" in
   deploy)
     [[ $# == 3 ]] || fail "arguments"
     target="$3"
-    digest="${target#"${repository}@sha256:"}"
-    [[ "$target" == "${repository}@sha256:${digest}" && "$digest" =~ ^[0-9a-f]{64}$ ]] || fail "image_reference"
+    valid_image "$target" || fail "image_reference"
     [[ "$target" != "$current" ]] || fail "image_unchanged"
+    valid_image "$current" || fail "rollback_source_reference"
     docker pull "$target" >/dev/null
     printf '%s\n' "$current" >"$rollback_file"
     chmod 0600 "$rollback_file"
@@ -85,8 +91,7 @@ case "$action" in
   rollback)
     [[ $# == 2 && -f "$rollback_file" && ! -L "$rollback_file" ]] || fail "rollback_reference"
     target="$(<"$rollback_file")"
-    digest="${target#"${repository}@sha256:"}"
-    [[ "$target" == "${repository}@sha256:${digest}" && "$digest" =~ ^[0-9a-f]{64}$ ]] || fail "rollback_image_reference"
+    valid_image "$target" || fail "rollback_image_reference"
     docker image inspect "$target" >/dev/null 2>&1 || docker pull "$target" >/dev/null
     replace_value "$target"
     docker compose --env-file config/runtime.env up -d --no-deps --wait "$service" >/dev/null

@@ -5,10 +5,15 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
+  validate:
+    uses: ./.github/workflows/phase-2-foundation.yml
   publish:
+    needs: validate
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
