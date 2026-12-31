@@ -60,9 +60,9 @@ replace_value() {
 }
 
 valid_image() {
-  local ref="$1" digest
-  digest="${ref#"${repository}@sha256:"}"
-  [[ "$ref" == "${repository}@sha256:${digest}" && "$digest" =~ ^[0-9a-f]{64}$ ]]
+  local target="$1" digest
+  digest="${target#"${repository}@sha256:"}"
+  [[ "$target" == "${repository}@sha256:${digest}" && "$digest" =~ ^[0-9a-f]{64}$ ]]
 }
 
 rollback_file="${rollback_dir}/${service}.image"
