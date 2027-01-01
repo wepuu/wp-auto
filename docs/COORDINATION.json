@@ -1,5 +1,5 @@
 {
-  "inputs": "21480e7b4808dc50119228067b431c69e2d2f5b34a7f45b8b3f5fa3e3684322e",
+  "inputs": "4bd9ab4efb470631dc91da89f405d7ae6fa8849609e2f5a7dcc918c405dc99a0",
   "assets": {
     "brandIcon.svg": "02e3d8330bf0dbad2b23d8486d59e1f894215fb2584f6854ae8758d312a92822",
     "wpCore.webp": "cddf83a4a248bed069010646eebcbca998e4001897d7b048068b97ea53d1023e",
@@ -9,35 +9,35 @@
     "platform": {
       "project": "platform",
       "stage": "local",
-      "summary": "真实 Desktop 与 Chrome 本地复测通过。显式只读离线授权、到期自动刷新和撤销后拒绝均已验证，仅隔离环境启用。",
-      "next": "单独评审非测试环境的离线授权策略及并发撤销。"
+      "summary": "0.5.1 候选已补齐刷新并发保护与回滚预检。登录限已有账户，未开放注册。",
+      "next": "复核已有账户登录、最终制品和不可变回滚来源，保持生产开关关闭。"
     },
     "connector": {
       "project": "connector",
       "stage": "local",
-      "summary": "正式插件在隔离站点通过真实 Codex Desktop 本地任务的健康检查、刷新后访问和撤销拒绝。544 项单测及全量 lint 通过。",
-      "next": "另行验证第三方主题兼容性。"
+      "summary": "0.1.1 候选已通过安装、升级、回退及中英文界面检查。MCP 保持直连 WordPress。",
+      "next": "随平台复核共享词库和最终制品。尚未发布。"
     }
   },
-  "revision": "6bb59cc7b3b9b2a19920a4ae56cc848d44653bced90203e8a7b8c2cb814f30ae",
+  "revision": "0cf0f243d3f781ced729eaa8517fa4487b5d7ba84ac4ad47c9398eeb7d76efe1",
   "outputs": {
     "platform": {
       "packages/platform-ui/assets/console.css": "83619152383fa8ac950ca068104dd4500a07c777f28dfc586567b5cb578b85f2",
       "packages/platform-ui/src/flow.ts": "1aedc4dca82d11a7b32f400423ff0145a8cbe9572537c40647430bd857bdd4f2",
-      "packages/platform-ui/src/messages.ts": "493bd461e5b89c2ff40fa89790a7ec61490dd3eccf52d0ef9ebaaadf8fb2817e",
-      "docs/COORDINATION.md": "8aaa68637d0698cd30372f373c226bbc2e52e09a2cacc38d5801a85b9830d383"
+      "packages/platform-ui/src/messages.ts": "b1239df12305f2030369957f74c148d67cf47c1d472b8997f673f8ef994cd939",
+      "docs/COORDINATION.md": "68cb3ba479f7cc04700e16daa1c92fb968cf30b60a54d29b0509b9c9e9a1181b"
     },
     "connector": {
       "src/Admin/assets/connector.css": "634df65496a043f0f6b61c283938ea204b32214b6bedce1072a1cb97c39b226b",
       "src/review.css": "634df65496a043f0f6b61c283938ea204b32214b6bedce1072a1cb97c39b226b",
       "src/Admin/Vocabulary.php": "ca4bbdfd481e4fef703670bf6b55891eb034a08adbe683fca9f4b8106833246e",
       "tools/wp-auto-shared/design.json": "1905dbcbebedfd051b5290088577f04939eafc522cbf928b73e2f7f0199a1b53",
-      "tools/wp-auto-shared/words.json": "0837511250746be7655bab580603b6c4a85e6bb79675e8f7b3eb60a794eecf7c",
+      "tools/wp-auto-shared/words.json": "694b17858a380f9abbe2d705d6ead17d53178eb5f4edd0354f4f9f00e746310b",
       "tools/wp-auto-shared/api.json": "d11d6a3837e61dab12eeafb8fae5dd073afc4e453624fcd73b74f63401c1f70d",
       "tools/wp-auto-shared/verify.mjs": "ba96a0e6c4b9668bd509edb3adac0bd973854148cc8ced3c1fc356a99b2cdd2a",
       "tools/wp-auto-shared/render.mjs": "703e2eccd0d8e598e4aea68b754439d60506d5b52902ddffdf444d3759c97e9d",
       "tools/wp-auto-shared/sync.mjs": "61267e6c3cd5ae7c0934ec7be1ebbeea1cc5009a304c73ede48fca941400055b",
-      "docs/COORDINATION.md": "8aaa68637d0698cd30372f373c226bbc2e52e09a2cacc38d5801a85b9830d383"
+      "docs/COORDINATION.md": "68cb3ba479f7cc04700e16daa1c92fb968cf30b60a54d29b0509b9c9e9a1181b"
     }
   }
 }

@@ -184,6 +184,8 @@ async function runProviderTest(t: TestContext, guarded: boolean): Promise<void> 
     secrets, emailSender: { async send(message) { otp = message.otp; return 'accepted'; } } });
   accountAuth = auth;
   const headers = { origin: issuer, 'content-type': 'application/json', [ACCOUNT_AUTH_DELIVERY_ID_HEADER]: 'delivery_MULTISITE_0001' };
+  await pool.query('INSERT INTO auth."user" (id,name,email,"emailVerified") VALUES ($1,$2,$3,true)',
+    ['multi-user', 'Existing', 'multisite@example.test']);
   const send = await auth.handle(new Request(`${issuer}/api/auth/email-otp/send-verification-otp`, {
     method: 'POST', headers, body: JSON.stringify({ email: 'multisite@example.test', type: 'sign-in' })
   }));

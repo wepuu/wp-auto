@@ -109,6 +109,8 @@ test('P3-D real Control/Authorization HTTP and Provider reject cross-account Ten
   const logins: Response[] = [];
   for (let i = 0; i < 2; i++) {
     const email = `account${i}@tenant-p3d.example.test`;
+    await pool.query('INSERT INTO auth."user" (id,name,email,"emailVerified") VALUES ($1,$2,$3,true)',
+      [`tenant-fixture-${i}`, 'Existing', email]);
     const headers = { origin: issuer, 'content-type': 'application/json',
       [ACCOUNT_AUTH_DELIVERY_ID_HEADER]: `delivery_P3D_TENANT_${i}`, [ACCOUNT_AUTH_CLIENT_IP_HEADER]: `192.0.2.${i + 10}` };
     assert.equal((await auth.handle(new Request(`${issuer}/api/auth/email-otp/send-verification-otp`, {

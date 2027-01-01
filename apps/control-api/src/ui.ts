@@ -43,7 +43,7 @@ export function renderEmailVerification(input: Readonly<{
   retryAfterSeconds?: number;
 }>): string {
   const status = input.delivery === 'accepted'
-    ? 'The email provider accepted the request. Delivery to your inbox may take a moment.'
+    ? 'If this email belongs to an existing account, check your inbox for a verification code.'
     : input.delivery === 'rejected'
       ? 'The email provider did not accept this request. You can retry after the countdown.'
       : 'We could not confirm whether the provider accepted the request. Check your inbox before requesting another code.';
@@ -53,7 +53,7 @@ export function renderEmailVerification(input: Readonly<{
     accountPage: true,
     title: 'Verify your email',
     heading: 'Check Your Inbox',
-    message: 'Enter the 6-digit verification code sent to your email.',
+    message: 'Enter your 6-digit verification code.',
     content: `<p class="muted">${escapeHtml(input.email)}</p><p class="muted" role="status" data-zh="${escapeHtml(chineseLabel(status))}">${escapeHtml(status)}</p>${notice}<form class="auth-form" method="post" action="/v1/account/email/verify">${hidden('csrf', input.csrfToken)}${hidden('transaction', input.transactionToken)}${hidden('email', input.email)}<label for="otp" data-zh="验证码">Verification code</label><input class="otp-input" id="otp" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required autofocus><button type="submit" data-zh="验证邮箱">Verify Email</button></form><div class="auth-secondary"><form method="post" action="/v1/account/email/resend">${hidden('csrf', input.csrfToken)}${hidden('transaction', input.transactionToken)}${hidden('email', input.email)}<button class="secondary" type="submit" data-retry-after="${String(retry)}">Resend code in ${String(retry)}s</button></form><form method="post" action="/v1/account/email/change">${hidden('csrf', input.csrfToken)}${hidden('transaction', input.transactionToken)}<button class="link-button" type="submit" data-zh="更换邮箱">Use a different email</button></form></div>`
   });
 }
