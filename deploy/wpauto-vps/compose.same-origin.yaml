@@ -1,0 +1,15 @@
+# Both generations require the same origin. Enable guarded consent separately.
+# Compose merges this with the pinned base. Never use as a standalone file.
+services:
+  control:
+    command: ["node", "apps/control-api/dist/main.js"]
+    environment:
+      WEPUU_CONTROL_PUBLIC_ORIGIN: https://auth.wpauto.cc
+      WEPUU_AUTH_PUBLIC_ORIGIN: https://auth.wpauto.cc
+      WEPUU_APP_PUBLIC_ORIGIN: https://auth.wpauto.cc
+  authorization:
+    command: ["node", "apps/authorization-service/dist/main.js"]
+    environment:
+      WEPUU_CONTROL_PUBLIC_ORIGIN: https://auth.wpauto.cc
+      WEPUU_AUTH_PUBLIC_ORIGIN: https://auth.wpauto.cc
+      WEPUU_DESKTOP_OFFLINE_CONSENT: "0"

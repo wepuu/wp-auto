@@ -78,6 +78,12 @@ matches_running() {
   [[ "$observed" == "$ref $expected healthy" ]]
 }
 
+compose_service() {
+  # Pin both files. Do not inherit a different Compose project or file selection.
+  docker compose --project-name wpauto --env-file config/runtime.env \
+    -f compose.yaml -f compose.same-origin.yaml "$@"
+}
+
 rollback_file="${rollback_dir}/${service}.image"
 current="$(read_value)"
 
@@ -101,12 +107,12 @@ case "$action" in
     printf '%s\n' "$current" >"$checkpoint"
     mv -fT "$checkpoint" "$rollback_file"
     replace_value "$target"
-    if ! docker compose --env-file config/runtime.env up -d --no-deps --wait "$service" >/dev/null \
+    if ! compose_service up -d --no-deps --wait "$service" >/dev/null \
       || ! matches_running "$target" \
       || ! curl --fail --silent --show-error --output /dev/null --max-time 10 "$local_health" \
       || ! curl --fail --silent --show-error --output /dev/null --max-time 10 https://auth.wpauto.cc/health/ready; then
       replace_value "$current"
-      docker compose --env-file config/runtime.env up -d --no-deps --wait "$service" >/dev/null || fail "health_rollback_failed"
+      compose_service up -d --no-deps --wait "$service" >/dev/null || fail "health_rollback_failed"
       matches_running "$current" || fail "health_rollback_identity"
       curl --fail --silent --show-error --output /dev/null --max-time 10 "$local_health" || fail "health_rollback_unhealthy"
       fail "health_rollback_applied"
@@ -119,7 +125,7 @@ case "$action" in
     valid_image "$target" || fail "rollback_image_reference"
     docker image inspect "$target" >/dev/null 2>&1 || docker pull "$target" >/dev/null
     replace_value "$target"
-    docker compose --env-file config/runtime.env up -d --no-deps --wait "$service" >/dev/null
+    compose_service up -d --no-deps --wait "$service" >/dev/null
     matches_running "$target" || fail "rollback_identity"
     curl --fail --silent --show-error --output /dev/null --max-time 10 "$local_health" || fail "rollback_health"
     printf 'WEPUU_ROLLBACK_OK service=%s\n' "$service"

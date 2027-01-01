@@ -48,7 +48,10 @@ jobs:
           docker compose
           --env-file deploy/wpauto-vps/runtime.env.example
           --file deploy/wpauto-vps/compose.yaml
+          --file deploy/wpauto-vps/compose.same-origin.yaml
           config --quiet
+      - name: Check same-origin rollout and rollback configuration
+        run: node scripts/check-same-origin.mjs
       - name: Strict checks
         run: pnpm check
       - name: PostgreSQL migration and isolation tests

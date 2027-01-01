@@ -20,7 +20,7 @@ test('only authorization receives the explicit default-off Desktop switch', () =
 
 test('manual publication waits for the same validation with read-only access', () => {
   const validation = readFileSync('.github/workflows/phase-2-foundation.yml', 'utf8');
-  const publication = readFileSync('.github/workflows/publish-production-images.yml', 'utf8');
+  const publication = readFileSync('.github/workflows/publish-production-images.yml', 'utf8').replaceAll('\r\n', '\n');
   assert.match(validation, /^  workflow_call:$/mu);
   assert.ok(publication.includes('  validate:\n    uses: ./.github/workflows/phase-2-foundation.yml\n  publish:\n    needs: validate\n'));
   assert.doesNotMatch(publication.split('  publish:')[0], /packages: write|secrets: inherit/u);
