@@ -1,0 +1,702 @@
+{
+  "languages": [
+    "en",
+    "zh-CN"
+  ],
+  "storage": "wp-auto.console.language",
+  "common": {
+    "connected": [
+      "Connected",
+      "已连接"
+    ],
+    "clientId": [
+      "Client ID",
+      "客户端 ID"
+    ],
+    "requestedPermissions": [
+      "Requested permissions",
+      "申请的权限"
+    ],
+    "allow": [
+      "Allow access",
+      "允许访问"
+    ],
+    "deny": [
+      "Deny",
+      "拒绝"
+    ]
+  },
+  "permissions": {
+    "mcp:read": {
+      "icon": "book",
+      "title": [
+        "Read site data",
+        "读取网站数据"
+      ],
+      "detail": [
+        "Read site information and accessible content",
+        "读取站点信息及有权访问的内容"
+      ]
+    },
+    "mcp:content.write": {
+      "icon": "post",
+      "title": [
+        "Edit content",
+        "编辑内容"
+      ],
+      "detail": [
+        "Create and edit post and page drafts",
+        "创建和编辑文章及页面草稿"
+      ]
+    },
+    "mcp:media.write": {
+      "icon": "media",
+      "title": [
+        "Manage media",
+        "管理媒体"
+      ],
+      "detail": [
+        "Import, upload and update media",
+        "导入、上传和更新媒体"
+      ]
+    },
+    "mcp:taxonomy.write": {
+      "icon": "tag",
+      "title": [
+        "Manage categories and tags",
+        "管理分类和标签"
+      ],
+      "detail": [
+        "Create and assign categories and tags",
+        "创建和分配分类及标签"
+      ]
+    },
+    "mcp:seo.write": {
+      "icon": "seo",
+      "title": [
+        "Edit SEO metadata",
+        "修改 SEO 元数据"
+      ],
+      "detail": [
+        "Edit SEO fields on drafts",
+        "编辑草稿的 SEO 字段"
+      ]
+    }
+  },
+  "connector": {
+    "awaiting_review": [
+      "Awaiting review",
+      "待审核"
+    ],
+    "in_progress": [
+      "In progress",
+      "执行中"
+    ],
+    "outcome_unknown": [
+      "Outcome unknown",
+      "结果未知"
+    ],
+    "scheduled": [
+      "Scheduled",
+      "已排期"
+    ],
+    "published": [
+      "Published",
+      "已发布"
+    ],
+    "paused": [
+      "Paused",
+      "已暂停"
+    ],
+    "blocked": [
+      "Blocked",
+      "已阻止"
+    ],
+    "expired": [
+      "Expired",
+      "已过期"
+    ],
+    "cancelled": [
+      "Cancelled",
+      "已取消"
+    ],
+    "wordpress_connector": [
+      "WordPress connector",
+      "WordPress 连接器"
+    ],
+    "connect_ai_clients_directly_to_this_site": [
+      "Connect AI clients directly to this site using a WordPress Application Password. Platform pairing is optional.",
+      "使用 WordPress 应用程序密码，让 AI 客户端直连本站。你也可以选择配对平台。"
+    ],
+    "direct_mcp_access": [
+      "Direct MCP access",
+      "MCP 直连"
+    ],
+    "use_this_endpoint_in_your_mcp_client": [
+      "Use this endpoint in your MCP client. WordPress checks access for each request.",
+      "在 MCP 客户端中填写下方端点。WordPress 会逐次检查请求权限。"
+    ],
+    "endpoint_copied": [
+      "Endpoint copied",
+      "端点已复制"
+    ],
+    "select_the_address_above_and_copy_it": [
+      "Select the address above and copy it manually.",
+      "请选中上方地址并手动复制。"
+    ],
+    "environment_checks": [
+      "Environment checks",
+      "环境检查"
+    ],
+    "platform_pairing": [
+      "Platform pairing",
+      "平台配对"
+    ],
+    "could_not_save_settings_check_both_https": [
+      "Could not save settings. Check both HTTPS addresses and the tenant ID.",
+      "设置保存失败，请检查两个 HTTPS 地址和租户 ID。"
+    ],
+    "could_not_start_pairing_check_the_connection": [
+      "Could not start pairing. Check the connection status before continuing.",
+      "无法启动配对，请先检查当前连接状态。"
+    ],
+    "saving_enables_pairing_on_this_site_wordpress": [
+      "Saving enables pairing on this site. WordPress contacts the platform only after you choose Connect.",
+      "保存后仅在本站启用配对。点击“连接平台”后，WordPress 才会联系平台。"
+    ],
+    "control_plane_origin": [
+      "Control-plane origin",
+      "控制台源地址"
+    ],
+    "authorization_issuer": [
+      "Authorization issuer",
+      "授权签发方"
+    ],
+    "tenant_id": [
+      "Tenant ID",
+      "租户 ID"
+    ],
+    "enable_pairing_locally": [
+      "Enable pairing locally",
+      "在本站启用配对"
+    ],
+    "ready_to_connect": [
+      "Ready to connect",
+      "待连接"
+    ],
+    "pairing_pending": [
+      "Pairing pending",
+      "等待配对"
+    ],
+    "suspended": [
+      "Suspended",
+      "已暂停"
+    ],
+    "status": [
+      "Status",
+      "状态"
+    ],
+    "control_plane": [
+      "Control plane",
+      "控制台"
+    ],
+    "issuer": [
+      "Issuer",
+      "签发方"
+    ],
+    "resource": [
+      "Resource",
+      "资源地址"
+    ],
+    "connect_to_wepuu_platform": [
+      "Connect to WePuu Platform",
+      "连接平台"
+    ],
+    "finish_pairing_in_the_platform_window_or": [
+      "Finish pairing in the platform window, or disconnect to cancel and start again.",
+      "请在平台窗口完成配对，或断开连接后重新开始。"
+    ],
+    "verify_the_site_address_then_disconnect_and": [
+      "Verify the site address, then disconnect and pair again.",
+      "请核实站点地址，再断开连接并重新配对。"
+    ],
+    "disconnect_and_remove_local_trust": [
+      "Disconnect and remove local trust",
+      "断开连接并移除本地信任"
+    ],
+    "data_and_access": [
+      "Data and access",
+      "数据与访问权限"
+    ],
+    "wepuu_platform_manages_connection_and_consent_metadata": [
+      "WePuu Platform manages connection and consent metadata only. WordPress content, MCP requests, tool inputs and results, passwords and Application Passwords stay off the platform.",
+      "WePuu 平台仅管理连接和授权元数据。WordPress 内容、MCP 请求、工具输入与结果、密码及应用程序密码均不会发送到平台。"
+    ],
+    "pairing_authorization_and_revocation_use_the_public": [
+      "Pairing, authorization and revocation use the public MCP address, site and opaque grant identifiers, approved scopes and temporary proofs. Access tokens contain no WordPress passwords or roles.",
+      "配对、授权和撤销使用公开的 MCP 地址、站点及不透明授权标识、已批准的权限范围和临时证明。访问令牌不包含 WordPress 密码或角色。"
+    ],
+    "revoke_access_on_the_platform_and_disconnect": [
+      "Revoke access on the platform and disconnect here to remove local trust. Application Passwords work independently. Check your operator’s policies if using a different service.",
+      "请在平台撤销授权，并在此断开连接以移除本地信任。应用程序密码仍可独立使用。如使用其他服务，请先核对其政策。"
+    ],
+    "wepuu_terms_of_service": [
+      "WePuu terms of service",
+      "WePuu 服务条款"
+    ],
+    "privacy_policy": [
+      "Privacy policy",
+      "隐私政策"
+    ],
+    "available": [
+      "Available",
+      "可用"
+    ],
+    "unavailable": [
+      "Unavailable",
+      "不可用"
+    ],
+    "the_wordpress_abilities_api_is_unavailable_wordpress": [
+      "The WordPress Abilities API is unavailable. WordPress 6.9 or later is required.",
+      "WordPress Abilities API 不可用，请使用 WordPress 6.9 或更高版本。"
+    ],
+    "the_official_wordpress_mcp_adapter_is_unavailable": [
+      "The official WordPress MCP Adapter is unavailable. Install production Composer dependencies in the plugin build.",
+      "官方 MCP Adapter 不可用，请在构建插件时安装生产环境所需的 Composer 依赖。"
+    ],
+    "the_loaded_mcp_adapter_version_is_incompatible": [
+      "The loaded MCP Adapter version is incompatible. WP-Auto currently supports Adapter 0.6.1 and later 0.6.x releases.",
+      "MCP Adapter 版本不兼容，请使用 0.6.1 或更高的 0.6.x 版本。"
+    ],
+    "the_wordpress_rest_api_is_unavailable_so": [
+      "The WordPress REST API is unavailable, so the direct MCP endpoint cannot be registered.",
+      "WordPress REST API 不可用，无法注册 MCP 直连端点。"
+    ],
+    "https_is_required_for_remote_mcp_connections": [
+      "HTTPS is required for remote MCP connections. Use HTTP only for local development.",
+      "远程 MCP 连接需要 HTTPS。HTTP 仅限本地开发。"
+    ],
+    "approve_wepuu_access": [
+      "Approve WePuu access",
+      "确认 WePuu 访问授权"
+    ],
+    "check_the_client_id_and_requested_permissions": [
+      "Check the client ID and requested permissions before allowing access through your WordPress account.",
+      "请核对客户端 ID 和申请的权限，再决定是否允许其通过你的 WordPress 账户访问本站。"
+    ],
+    "request_publication_scheduling_and_public_updates_for": [
+      "Request publication, scheduling and public updates for review",
+      "提交发布、排期及公开更新请求以供审核"
+    ],
+    "sign_in_on_the_wordpress_page_then": [
+      "Sign in on the WordPress page, then check your session here. You can also confirm on that page.",
+      "请在 WordPress 专页登录，再返回此卡片检查登录状态。也可以直接在专页确认。"
+    ],
+    "the_browser_blocked_session_access_complete_this": [
+      "The browser blocked session access. Complete this request on the WordPress page.",
+      "浏览器未允许访问站点会话。请在 WordPress 专页完成同一请求。"
+    ],
+    "check_sign_in_status": [
+      "Check sign-in status",
+      "检查登录状态"
+    ],
+    "publish_now": [
+      "Publish now",
+      "立即发布"
+    ],
+    "update_published_post": [
+      "Update published post",
+      "更新已发布文章"
+    ],
+    "schedule_publication": [
+      "Schedule publication",
+      "定时发布"
+    ],
+    "title": [
+      "Title",
+      "标题"
+    ],
+    "content": [
+      "Content",
+      "正文"
+    ],
+    "excerpt": [
+      "Excerpt",
+      "摘要"
+    ],
+    "featured_image_id": [
+      "Featured image ID",
+      "特色图片 ID"
+    ],
+    "seo_title": [
+      "SEO title",
+      "SEO 标题"
+    ],
+    "seo_description": [
+      "SEO description",
+      "SEO 描述"
+    ],
+    "category_and_tag_ids": [
+      "Category and tag IDs",
+      "分类和标签 ID"
+    ],
+    "proposed_replacement": [
+      "Proposed replacement",
+      "拟替换内容"
+    ],
+    "confirm_this_public_change": [
+      "Confirm this public change",
+      "确认本次公开变更"
+    ],
+    "cancel": [
+      "Cancel",
+      "取消"
+    ]
+  },
+  "platform": {
+    "account.authentication_denied": "账户验证被拒绝",
+    "tenant.access_denied": "工作空间访问被拒绝",
+    "oauth.authorization_denied": "OAuth 授权被拒绝",
+    "oauth.code_replay_detected": "检测到授权码重放",
+    "oauth.refresh_replay_detected": "检测到刷新令牌重放",
+    "oauth.token_issued": "已签发 OAuth 令牌",
+    "key.signing_failed": "签名失败",
+    "key.rotation_observed": "检测到密钥轮换",
+    "pairing.started": "配对已开始",
+    "pairing.verified": "配对已验证",
+    "pairing.denied": "配对被拒绝",
+    "grant.requested": "收到授权请求",
+    "grant.created": "已创建授权",
+    "grant.revoked": "已撤销授权",
+    "site.paired": "网站已配对",
+    "site.disconnected": "网站已断开连接",
+    "none": "无",
+    "allowed": "已允许",
+    "identity_missing": "缺少身份信息",
+    "membership_missing": "缺少成员资格",
+    "tenant_context_missing": "缺少工作空间信息",
+    "binding_mismatch": "绑定不匹配",
+    "replay": "重复使用",
+    "kms_unavailable": "密钥管理服务不可用",
+    "invalid_input": "输入无效",
+    "unsafe_event_rejected": "已拒绝不安全事件",
+    "ssrf_blocked": "已拦截服务端请求伪造",
+    "proof_invalid": "验证凭证无效",
+    "expired": "已过期",
+    "idempotency_conflict": "幂等键冲突",
+    "site_suspended": "网站已暂停",
+    "consent_denied": "未同意授权",
+    "Overview": "概览",
+    "Sites": "网站管理",
+    "Authorizations": "授权管理",
+    "Security activity": "安全活动",
+    "AI compatibility": "客户端兼容性",
+    "Compatibility": "客户端兼容性",
+    "Readiness": "发布就绪检查",
+    "Release readiness": "发布就绪检查",
+    "Account settings": "账户设置",
+    "Account": "账户设置",
+    "Grant detail": "授权详情",
+    "Workspaces": "工作空间",
+    "owner": "所有者",
+    "administrator": "管理员",
+    "member": "成员",
+    "Terms": "服务条款",
+    "Privacy": "隐私政策",
+    "Support": "支持",
+    "Status": "服务状态",
+    "Provider details pending": "服务商信息待确认",
+    "Not selected": "未选择",
+    "Connected sites": "已连接网站",
+    "Active grants": "有效授权",
+    "Pending requests": "待处理授权",
+    "No events": "暂无记录",
+    "All grants": "全部授权",
+    "All outcomes": "全部结果",
+    "success": "成功",
+    "denied": "已拒绝",
+    "error": "错误",
+    "active": "有效",
+    "pending": "待处理",
+    "ready": "已就绪",
+    "revoked": "已撤销",
+    "deleted": "已删除",
+    "suspended": "已暂停",
+    "Disconnect site": "断开网站连接",
+    "Cancel pending grant": "取消授权请求",
+    "Revoke grant": "撤销授权",
+    "Sign out": "退出登录",
+    "Sign in to WePuu": "登录 WePuu",
+    "Welcome Back": "欢迎回来",
+    "Sign in to manage your WordPress sites and AI connections.": "登录后即可管理你的 WordPress 网站和 AI 连接。",
+    "Verify your email": "验证邮箱",
+    "Check Your Inbox": "请查收邮件",
+    "Enter your 6-digit verification code.": "请输入六位验证码。",
+    "Finish account setup": "完成账户设置",
+    "Your email is verified.": "邮箱已验证",
+    "We could not finish your workspace setup. Your secure session is still valid, so you do not need another code.": "工作空间设置未完成。当前会话仍然有效，无需重新获取验证码。",
+    "Enter a valid email address.": "请输入有效的邮箱地址。",
+    "Please wait before requesting another code.": "请稍后再获取验证码。",
+    "We could not send a code right now.": "暂时无法发送验证码，请稍后重试。",
+    "Too many verification attempts. Please wait and try again.": "验证次数过多，请稍后再试。",
+    "The code is invalid or expired. Request a new code if needed.": "验证码无效或已过期，请检查或重新获取。",
+    "If this email belongs to an existing account, check your inbox for a verification code.": "如果此邮箱已关联现有账户，请查收验证码。",
+    "The email provider did not accept this request. You can retry after the countdown.": "邮件服务商未接受请求，请在倒计时结束后重试。",
+    "We could not confirm whether the provider accepted the request. Check your inbox before requesting another code.": "暂时无法确认发送状态。请先检查收件箱，再决定是否重新获取验证码。",
+    "WePuu control plane": "WePuu 控制台",
+    "That record is not available.": "无法查看该记录。",
+    "This action is not allowed.": "此操作不允许执行。",
+    "The control plane could not complete this request.": "控制台无法完成此次请求。",
+    "The control plane is temporarily unavailable.": "控制台暂时不可用。",
+    "The service is temporarily unavailable. No authorization state was changed.": "服务暂时不可用，授权状态未改变。",
+    "Return to the workspace and try a valid action.": "请返回工作空间，选择可用的操作。",
+    "No authorization state was changed. Return to the workspace and retry.": "授权状态未改变，请返回工作空间重试。",
+    "Sign out of WePuu": "退出 WePuu",
+    "Sign out on this browser?": "在此浏览器中退出登录？",
+    "This ends both the console session and its authoritative identity session.": "这将同时结束控制台会话和关联的身份验证会话。",
+    "Release identity": "发布版本",
+    "Public policies": "公开政策",
+    "Account identity": "账户身份验证",
+    "Residency and retention": "数据存储地区与保留期限",
+    "Trusted proxy boundary": "可信代理范围",
+    "Local signing custody": "本地签名密钥管理",
+    "Version and immutable revision are fixed.": "已固定版本号和代码修订版本。",
+    "Set a semantic version and immutable Git revision.": "请设置语义化版本号和不可变的 Git 修订版本。",
+    "Provider, policy, support and status links are configured.": "已配置服务商信息及政策、支持和状态链接。",
+    "Final provider and HTTPS policy links are still required.": "仍需确认服务商，并提供 HTTPS 政策链接。",
+    "Better Auth Email OTP and protected Session secrets are configured.": "已配置 Better Auth 邮箱验证码和受保护的会话密钥。",
+    "Configure Email OTP delivery and protected Better Auth Session secrets.": "请配置邮箱验证码发送服务和受保护的 Better Auth 会话密钥。",
+    "Region and retention policy version are fixed.": "已固定存储地区和保留政策版本。",
+    "Choose a data region and publish a retention policy version.": "请选择数据存储地区并发布保留政策版本。",
+    "Explicit proxy CIDRs are configured.": "已配置明确的代理 CIDR 范围。",
+    "No trusted proxy CIDR has been selected.": "尚未选择可信代理 CIDR 范围。",
+    "A protected local PKCS#8 key slot is configured.": "已配置受保护的本地 PKCS#8 密钥槽。",
+    "Configure the protected signing keyring and active key slot.": "请配置受保护的签名密钥环和当前密钥槽。"
+  },
+  "steps": {
+    "pairing": {
+      "title": [
+        "Connect a WordPress site",
+        "连接 WordPress 网站"
+      ],
+      "intro": [
+        "Start this connection from the WP-Auto plugin in WordPress.",
+        "请从 WordPress 后台的 WP-Auto 插件发起连接。"
+      ],
+      "step": [
+        "Verify site",
+        "验证网站"
+      ],
+      "status": [
+        "Verifying the site…",
+        "正在验证网站…"
+      ],
+      "tip": [
+        "Pairing connects the site to your workspace. Each AI client needs separate approval.",
+        "配对会将网站连接到工作空间。每个 AI 客户端仍需单独授权。"
+      ]
+    },
+    "start": {
+      "title": [
+        "Confirm access in WordPress",
+        "在 WordPress 中确认访问权限"
+      ],
+      "intro": [
+        "Review the site and requested permissions in WordPress before continuing.",
+        "请在 WordPress 中核对网站和申请的权限，然后继续。"
+      ],
+      "step": [
+        "Prepare request",
+        "准备请求"
+      ],
+      "status": [
+        "Preparing authorization…",
+        "正在准备授权…"
+      ],
+      "tip": [
+        "Only approve a request you started. Your WordPress permissions still apply.",
+        "仅批准由你发起的请求。WordPress 本地权限仍然生效。"
+      ]
+    },
+    "complete": {
+      "title": [
+        "WordPress authorization",
+        "WordPress 授权"
+      ],
+      "intro": [
+        "WP-Auto checks the decision returned by the paired site.",
+        "WP-Auto 会核验已配对网站返回的授权结果。"
+      ],
+      "step": [
+        "Verify decision",
+        "核验结果"
+      ],
+      "status": [
+        "Completing consent…",
+        "正在确认授权结果…"
+      ],
+      "tip": [
+        "The client connects directly to WordPress. WP-Auto never stores or relays site content.",
+        "客户端直连 WordPress。WP-Auto 不存储或中转网站内容。"
+      ]
+    },
+    "handoff": {
+      "title": [
+        "Workspace sign-in",
+        "登录工作空间"
+      ],
+      "intro": [
+        "Your browser will open the workspace when sign-in is complete.",
+        "登录成功后，浏览器会自动打开工作空间。"
+      ],
+      "step": [
+        "Sign in",
+        "验证身份"
+      ],
+      "status": [
+        "Completing sign-in…",
+        "正在完成登录…"
+      ],
+      "tip": [
+        "This sign-in link is for one use only. Do not share it.",
+        "此登录链接只能使用一次，请勿分享。"
+      ]
+    }
+  },
+  "outcomes": {
+    "Invalid pairing request.": [
+      "error",
+      "配对请求无效。请返回 WordPress 重新发起连接。"
+    ],
+    "No pending pairing request.": [
+      "notice",
+      "暂无待处理的配对请求。请从 WordPress 后台发起连接。"
+    ],
+    "Pairing completed. You may return to WordPress.": [
+      "success",
+      "网站已连接。你可以返回 WordPress。"
+    ],
+    "Pairing failed. Return to WordPress and start again.": [
+      "error",
+      "网站配对失败。请返回 WordPress 重新发起连接。"
+    ],
+    "Invalid authorization request.": [
+      "error",
+      "授权请求无效。请返回客户端重新发起请求。"
+    ],
+    "No pending authorization request.": [
+      "notice",
+      "暂无待处理的授权请求。请从客户端发起授权。"
+    ],
+    "Authorization setup failed.": [
+      "error",
+      "无法准备授权请求。请返回客户端检查连接。"
+    ],
+    "Authorization setup failed. You may retry this page.": [
+      "error",
+      "无法准备授权请求。请返回客户端查看授权状态。"
+    ],
+    "Invalid consent result.": [
+      "error",
+      "授权结果无效。请返回客户端检查授权状态。"
+    ],
+    "No pending consent result.": [
+      "notice",
+      "暂无待确认的授权结果。"
+    ],
+    "Consent completion failed.": [
+      "error",
+      "未能完成授权。请返回客户端检查授权状态。"
+    ],
+    "Consent completion failed. You may retry this page.": [
+      "error",
+      "未能完成授权。请返回客户端检查授权状态。"
+    ],
+    "Consent completed.": [
+      "success",
+      "授权已完成。你可以返回客户端。"
+    ],
+    "Consent denied.": [
+      "notice",
+      "已拒绝授权。你可以返回客户端。"
+    ],
+    "This sign-in link is invalid or expired.": [
+      "error",
+      "登录链接无效或已过期。请从控制台重新登录。"
+    ],
+    "Sign-in could not be completed. Start again from the console.": [
+      "error",
+      "无法完成登录。请从控制台重新登录。"
+    ]
+  },
+  "reserved": {
+    "local_seo_provider": [
+      "Local SEO provider",
+      "本地 SEO 服务商"
+    ],
+    "the_site_policy_could_not_be_verified": [
+      "The site policy could not be verified. SEO access is blocked.",
+      "无法验证站点策略，SEO 访问已被阻止。"
+    ],
+    "local_testing_only_changing_this_setting_invalidates": [
+      "Local testing only. Changing this setting invalidates earlier reviews, schedules and SEO state tokens. Yoast requires new test credentials. Turning SEO off also blocks publication review.",
+      "仅限本地测试。修改此设置会使之前的审核、排期和 SEO 状态令牌失效。Yoast 需要新的测试凭据。关闭 SEO 也会阻止发布审核。"
+    ],
+    "yoast_seo_free_28_4_is_eligible": [
+      "Yoast SEO Free 28.4 is eligible.",
+      "Yoast SEO 免费版 28.4 符合要求。"
+    ],
+    "yoast_requires_the_exact_free_version_28": [
+      "Yoast requires the exact free version 28.4 as the only supported SEO plugin active on this site.",
+      "要使用 Yoast，本站启用的受支持 SEO 插件必须只有 Yoast 免费版 28.4。"
+    ],
+    "site_selection": [
+      "Site selection",
+      "站点设置"
+    ],
+    "original_provider_policy": [
+      "Original provider policy",
+      "原有服务商策略"
+    ],
+    "disable_seo_access": [
+      "Disable SEO access",
+      "关闭 SEO 访问"
+    ],
+    "yoast_seo_free_28_4": [
+      "Yoast SEO Free 28.4",
+      "Yoast SEO 免费版 28.4"
+    ],
+    "apply_site_selection": [
+      "Apply site selection",
+      "应用站点设置"
+    ],
+    "publication_recovery": [
+      "Publication recovery",
+      "发布恢复"
+    ],
+    "no_review_requested_if_cleanup_was_interrupted": [
+      "No review requested. If cleanup was interrupted, retry removal.",
+      "目前没有待审核项。若清理曾经中断，请重试移除操作。"
+    ],
+    "check_the_post_revisions_and_records_never": [
+      "Check the post, revisions and records. Never decide while a writer is active or the result is uncertain. Confirming removes the review snapshot. No post will be changed.",
+      "请核对文章、修订版本和记录。仍在写入或结果不确定时，切勿做出决定。确认会移除审核快照，文章保持不变。"
+    ],
+    "verified_applied": [
+      "Verified applied",
+      "已核实生效"
+    ],
+    "verified_not_applied": [
+      "Verified not applied",
+      "已核实未生效"
+    ],
+    "after_reviewing_all_sites_deactivate_and_retry": [
+      "After reviewing all sites, deactivate and retry deletion, or allow new reviews and reactivate. Old schedules remain paused.",
+      "审核所有站点后，请停用并重试删除，或允许新审核并重新启用。原有排期将保持暂停。"
+    ],
+    "allow_new_reviews_only": [
+      "Allow new reviews only",
+      "仅允许新的审核"
+    ]
+  }
+}

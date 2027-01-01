@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
@@ -37,6 +38,8 @@ import type { OAuthConsentBootstrapClaims } from '@wepuu/key-custody';
 import { pairingDiagnostic, type PairingDiagnosticCode, type PairingDiagnosticStage } from '@wepuu/pairing';
 import type { SecurityAuditEvent, SecurityAuditSink } from '@wepuu/security-audit';
 import {
+  consoleAssets,
+  consoleAssetUrl,
   loadPublicDeploymentConfig,
   renderInteractionPage,
   UI_CSP,
@@ -53,6 +56,7 @@ import {
   renderEmailLogin,
   renderEmailVerification,
   renderGrantDetail,
+  renderFlowProgress,
   renderGrants,
   renderOverview,
   renderReadiness,
@@ -716,7 +720,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         correlationId: requestCorrelationId,
         ...(parsed.success ? { tenantId: parsed.data.tenantId } : {}),
         service: 'control-api',
-        serviceVersion: '0.5.0'
+        serviceVersion: '0.5.1'
       });
       throw new PlatformError('unauthenticated', 401);
     }
@@ -909,11 +913,20 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
       // Native same-origin form POSTs need a tuple Origin for the exact-Origin
       // CSRF gate. Fetch serializes it as `null` under `no-referrer`.
       .header('referrer-policy', 'same-origin')
-      .header('content-security-policy', UI_CSP)
+      .header('content-security-policy', UI_CSP + "; font-src 'self'")
       .header('x-content-type-options', 'nosniff')
       .header('x-frame-options', 'DENY');
     if (setCookie !== undefined) reply.header('set-cookie', setCookie);
     return reply;
+  }
+
+  // Only published files get a route. Never resolve user-supplied paths on disk.
+  for (const [file, mime] of Object.entries(consoleAssets)) {
+    const asset = consoleAssetUrl(file as keyof typeof consoleAssets);
+    app.get(`/assets/console/${file}`, async (_request, reply) => reply
+      .header('cache-control', 'public, max-age=3600, must-revalidate')
+      .header('x-content-type-options', 'nosniff')
+      .type(mime).send(await readFile(asset)));
   }
 
   app.get('/assets/wepuu-v1.css', async (_request, reply) => reply
@@ -984,38 +997,14 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
       .send(metrics.render(remaining));
   });
 
-  app.get('/v1/pairing/start', async (_request, reply) => {
-    return htmlHeaders(reply)
-      .type('text/html; charset=utf-8')
-      .send(renderInteractionPage({
-        title: 'WePuu site pairing',
-        heading: 'Connect this WordPress site.',
-        message: 'Verifying the site proof. WordPress content does not pass through WePuu.',
-        content: '<p id="status" role="status">Verifying the site…</p><script src="/assets/pairing-v1.js" defer></script>'
-      }));
-  });
+  app.get('/v1/pairing/start', async (_request, reply) =>
+    htmlHeaders(reply).type('text/html; charset=utf-8').send(renderFlowProgress('pairing')));
 
-  app.get('/v1/consent/complete', async (_request, reply) => {
-    return htmlHeaders(reply)
-      .type('text/html; charset=utf-8')
-      .send(renderInteractionPage({
-        title: 'WePuu consent',
-        heading: 'Finish WordPress consent.',
-        message: 'The site is confirming the local user and approved scope ceiling.',
-        content: '<p id="status" role="status">Completing consent…</p><script src="/assets/consent-complete-v2.js" defer></script>'
-      }));
-  });
+  app.get('/v1/consent/complete', async (_request, reply) =>
+    htmlHeaders(reply).type('text/html; charset=utf-8').send(renderFlowProgress('complete')));
 
-  app.get('/v1/consent/start', async (_request, reply) => {
-    return htmlHeaders(reply)
-      .type('text/html; charset=utf-8')
-      .send(renderInteractionPage({
-        title: 'WePuu authorization setup',
-        heading: 'Confirm access in WordPress.',
-        message: 'Preparing an exact site and scope binding before OAuth consent.',
-        content: '<p id="status" role="status">Preparing authorization…</p><script src="/assets/consent-start-v1.js" defer></script>'
-      }));
-  });
+  app.get('/v1/consent/start', async (_request, reply) =>
+    htmlHeaders(reply).type('text/html; charset=utf-8').send(renderFlowProgress('start')));
 
   app.get('/v1/console/login', async (request, reply) => {
     if (options.consoleAuth === undefined) throw new PlatformError('temporarily_unavailable', 503);
@@ -1059,14 +1048,8 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
     return reply.status(303).header('cache-control', 'no-store').header('location', callback.href).send();
   });
 
-  app.get('/v1/session/callback', async (_request, reply) => htmlHeaders(reply)
-    .type('text/html; charset=utf-8')
-    .send(renderInteractionPage({
-      title: 'WePuu console sign-in',
-      heading: 'Opening your workspace.',
-      message: 'Completing a one-time secure handoff from the identity service.',
-      content: '<p id="status" role="status">Completing sign-in&hellip;</p><script src="/assets/console-handoff-v1.js" defer></script>'
-    })));
+  app.get('/v1/session/callback', async (_request, reply) =>
+    htmlHeaders(reply).type('text/html; charset=utf-8').send(renderFlowProgress('handoff')));
 
   app.post('/v1/session/exchange', async (request, reply) => {
     if (options.consoleAuth === undefined || request.headers.origin !== appOrigin) {
@@ -1107,10 +1090,10 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
     await options.consoleAuth.validateLogout(query.data.request, session.sessionId);
     const csrf = uiCsrf(request);
     return htmlHeaders(reply, csrf.setCookie).type('text/html; charset=utf-8').send(renderInteractionPage({
-      title: 'Sign out of WePuu',
+      accountPage: true, title: 'Sign out of WePuu',
       heading: 'Sign out on this browser?',
       message: 'This ends both the console session and its authoritative identity session.',
-      content: `<form class="auth-form" method="post" action="/v1/account/console/logout"><input type="hidden" name="csrf" value="${csrf.value}"><input type="hidden" name="request" value="${query.data.request}"><button type="submit">Sign out</button></form>`
+      content: `<form class="auth-form" method="post" action="/v1/account/console/logout"><input type="hidden" name="csrf" value="${csrf.value}"><input type="hidden" name="request" value="${query.data.request}"><button type="submit" data-zh="退出登录">Sign out</button></form>`
     }));
   });
 
@@ -1199,7 +1182,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
       }));
     }
     if (!response.ok || outcome === undefined) throw new PlatformError('temporarily_unavailable', 503);
-    const delivery: OtpDeliveryOutcome = outcome;
+    const delivery: OtpDeliveryOutcome = outcome === 'suppressed' ? 'accepted' : outcome;
     return htmlHeaders(reply.status(delivery === 'unknown' ? 202 : 200)).type('text/html; charset=utf-8')
       .send(renderEmailVerification({
         csrfToken: form.csrf, transactionToken: form.transaction, email,
@@ -1329,9 +1312,18 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
     return htmlHeaders(reply, setCookie).type('text/html; charset=utf-8').send(renderer(model));
   };
 
-  app.get('/app/tenants/:tenantId', async (request, reply) => tenantPage(request, reply, renderOverview));
-  app.get('/app/tenants/:tenantId/sites', async (request, reply) => tenantPage(request, reply, renderSites));
-  app.get('/app/tenants/:tenantId/grants', async (request, reply) => tenantPage(request, reply, renderGrants));
+  app.get('/app/tenants/:tenantId', async (request, reply) => {
+    const { mapSite } = request.query as Record<string, unknown>;
+    return tenantPage(request, reply, model => renderOverview(model, typeof mapSite === 'string' ? mapSite : undefined));
+  });
+  app.get('/app/tenants/:tenantId/sites', async (request, reply) => {
+    const { status } = request.query as Record<string, unknown>;
+    return tenantPage(request, reply, model => renderSites(model, status === 'active'));
+  });
+  app.get('/app/tenants/:tenantId/grants', async (request, reply) => {
+    const { status } = request.query as Record<string, unknown>;
+    return tenantPage(request, reply, model => renderGrants(model, status === 'active' || status === 'pending' ? status : undefined));
+  });
   app.get('/app/tenants/:tenantId/activity', async (request, reply) => {
     if (await uiMembershipsFor(request, reply) === undefined) return;
     const query = ActivityQuerySchema.safeParse(request.query);
@@ -1444,7 +1436,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         tenantId: context.tenantId,
         actorId: context.accountId,
         service: 'control-api',
-        serviceVersion: '0.5.0'
+        serviceVersion: '0.5.1'
       });
       throw new PlatformError('not_found', 404);
     }
@@ -1478,7 +1470,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         tenantId: context.tenantId,
         actorId: context.accountId,
         service: 'control-api',
-        serviceVersion: '0.5.0'
+        serviceVersion: '0.5.1'
       });
       throw new PlatformError('invalid_request', 400);
     }
@@ -1487,7 +1479,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
       await safeAudit({
         occurredAt: new Date().toISOString(), eventName: 'pairing.verified', outcome: 'success', reason: 'none',
         correlationId: context.correlationId, tenantId: context.tenantId, actorId: context.accountId,
-        siteId: result.siteId, service: 'control-api', serviceVersion: '0.5.0'
+        siteId: result.siteId, service: 'control-api', serviceVersion: '0.5.1'
       });
       return await reply.header('cache-control', 'no-store').send({ site_id: result.siteId, status: 'active' });
     } catch (error) {
@@ -1501,7 +1493,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
       await safeAudit({
         occurredAt: new Date().toISOString(), eventName: 'pairing.denied', outcome: 'denied', reason: 'proof_invalid',
         correlationId: context.correlationId, tenantId: context.tenantId, actorId: context.accountId,
-        service: 'control-api', serviceVersion: '0.5.0'
+        service: 'control-api', serviceVersion: '0.5.1'
       });
       throw new PlatformError('invalid_request', 400);
     }
@@ -1561,7 +1553,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         occurredAt: new Date().toISOString(), eventName: 'grant.created', outcome: 'success', reason: 'none',
         correlationId: match.context.correlationId, tenantId: match.context.tenantId,
         actorId: principal.accountId, siteId: match.site.id, clientId: claims.clientId,
-        grantId: result.grantId, service: 'control-api', serviceVersion: '0.5.0'
+        grantId: result.grantId, service: 'control-api', serviceVersion: '0.5.1'
       });
       return await reply.status(201).header('cache-control', 'no-store').send({
         consent_url: result.consentUrl,
@@ -1606,7 +1598,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         occurredAt: new Date().toISOString(), eventName: 'grant.created', outcome: 'success', reason: 'none',
         correlationId: context.correlationId, tenantId: context.tenantId, actorId: context.accountId,
         siteId: params.data.siteId, clientId: body.data.client_id, grantId: result.grantId,
-        service: 'control-api', serviceVersion: '0.5.0'
+        service: 'control-api', serviceVersion: '0.5.1'
       });
       return await reply.status(201).header('cache-control', 'no-store').send({
         grant_id: result.grantId,
@@ -1642,7 +1634,7 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         outcome: body.data.decision === 'approved' ? 'success' : 'denied',
         reason: body.data.decision === 'approved' ? 'none' : 'consent_denied',
         correlationId: context.correlationId, tenantId: context.tenantId, actorId: context.accountId,
-        grantId: params.data.grantId, service: 'control-api', serviceVersion: '0.5.0'
+        grantId: params.data.grantId, service: 'control-api', serviceVersion: '0.5.1'
       });
       return await reply.status(204).header('cache-control', 'no-store').send();
     } catch {
@@ -1685,9 +1677,9 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
         const heading = error.status === 404 ? 'That record is not available.'
           : error.status === 403 ? 'This action is not allowed.' : 'The control plane could not complete this request.';
         void htmlHeaders(reply.status(error.status)).type('text/html; charset=utf-8').send(renderInteractionPage({
-          title: 'WePuu control plane', heading,
+          accountPage: true, title: 'WePuu control plane', heading,
           message: error.status >= 500 ? 'The service is temporarily unavailable. No authorization state was changed.' : 'Return to the workspace and try a valid action.',
-          content: '<p><a class="button" href="/app">Return to workspace</a></p>'
+          content: '<p><a class="button" href="/app" data-zh="返回工作空间">Return to workspace</a></p>'
         }));
         return;
       }
@@ -1696,9 +1688,9 @@ export function buildControlApi(options: ControlApiOptions): FastifyInstance {
     }
     if (uiRequest) {
       void htmlHeaders(reply.status(500)).type('text/html; charset=utf-8').send(renderInteractionPage({
-        title: 'WePuu control plane', heading: 'The control plane is temporarily unavailable.',
+        accountPage: true, title: 'WePuu control plane', heading: 'The control plane is temporarily unavailable.',
         message: 'No authorization state was changed. Return to the workspace and retry.',
-        content: '<p><a class="button" href="/app">Return to workspace</a></p>'
+        content: '<p><a class="button" href="/app" data-zh="返回工作空间">Return to workspace</a></p>'
       }));
       return;
     }

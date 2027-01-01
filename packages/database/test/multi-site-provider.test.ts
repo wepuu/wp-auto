@@ -1,23 +1,22 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { Client } from 'pg';
 import { CompactSign, exportJWK, generateKeyPair, importJWK, jwtVerify } from 'jose';
 import { createAccountAuth, ACCOUNT_AUTH_DELIVERY_ID_HEADER, type AccountAuth } from '../../account-auth/src/index.js';
 import { GrantService } from '@wepuu/pairing';
 import { localPkcs8KeyCustodyFromEnvironment } from '@wepuu/key-custody';
-import { startAuthorizationService, type RunningAuthorizationService } from '../../../apps/authorization-service/src/server.js';
-import { Database, PostgresAccountAuthLinkStore, PostgresGrantRepository,
+import { assertRefreshGuard, startAuthorizationService, type RunningAuthorizationService } from '../../../apps/authorization-service/src/server.js';
+import { Database, PostgresOidcAdapter, SecretArtifactCodec, RateLimitSubjectCodec, P3B1_CODEX_CLIENT_ID, PostgresAccountAuthLinkStore, PostgresGrantRepository,
   PostgresOAuthClientRepository, PostgresSigningKeyRepository } from '../src/index.js';
 
 const databaseUrl = process.env['WEPUU_TEST_DATABASE_URL'];
 const issuer = 'https://auth.multisite.example.test';
-const clientId = 'wepuu-e2e-lifecycle';
 const resources = ['https://a.multisite.example.test/wp-json/wp-auto/mcp',
   'https://b.multisite.example.test/wp-json/wp-auto/mcp'] as const;
 const sites = ['site_MULTISITE_A', 'site_MULTISITE_B'] as const;
@@ -69,16 +68,22 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-test('real Authorization HTTP binds same-client sequential and interleaved resources to separate Grants', {
-  skip: databaseUrl === undefined, timeout: 120_000
-}, async (t) => {
+for (const guarded of [false, true]) {
+  test(guarded ? 'guarded Desktop HTTP consent, rotation, isolation and revocation'
+    : 'real Authorization HTTP binds same-client sequential and interleaved resources to separate Grants',
+  { skip: databaseUrl === undefined, timeout: 120_000 }, t => runProviderTest(t, guarded));
+}
+
+async function runProviderTest(t: TestContext, guarded: boolean): Promise<void> {
+  const clientId = guarded ? P3B1_CODEX_CLIENT_ID : 'wepuu-e2e-lifecycle';
+  let redirectUri = 'http://127.0.0.1:49152/callback' + (guarded ? '/desktopfixture' : '');
   assert.ok(databaseUrl);
   const directory = await mkdtemp(join(tmpdir(), 'wepuu-multisite-'));
   const migrations = join(directory, 'migrations');
   const source = join(dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
   await cp(source, migrations, { recursive: true, filter: (path) =>
-    path === source || /^0(?:0[1-9]|1[0-3])_/u.test(path.slice(path.lastIndexOf('/') + 1).split('\\').at(-1) ?? '') });
-  assert.equal((await readdir(migrations)).length, 13);
+    path === source || /^0(?:0[1-9]|1[0-35])_/u.test(path.slice(path.lastIndexOf('/') + 1).split('\\').at(-1) ?? '') });
+  assert.equal((await readdir(migrations)).length, 14);
   const admin = new Client({ connectionString: databaseUrl });
   await admin.connect();
   const name = `wepuu_multisite_${randomBytes(6).toString('hex')}`;
@@ -106,7 +111,10 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
     await admin.end();
     await rm(directory, { recursive: true, force: true });
   });
-  await database.migrate();
+  await database.migrate('authorization');
+  await database.checkReady(false);
+  await assert.rejects(database.checkReady(true), { code: '42P01' });
+  await assert.rejects(database.migrate('console'), /migration_profile_incomplete/u);
   const pool = database.poolForMigrationsAndTests;
   const rsa = generateKeyPairSync('rsa', { modulusLength: 3072 });
   const passphrase = randomBytes(32).toString('base64url');
@@ -120,6 +128,7 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
   const secrets = [{ version: 1, value: randomBytes(48).toString('base64url') }];
   await writeFile(authSecretsFile, JSON.stringify({ secrets }), { mode: 0o600 });
   const environment = {
+    ...(guarded ? { WEPUU_DESKTOP_OFFLINE_CONSENT: '1' } : {}),
     WEPUU_DATABASE_URL: target.href, WEPUU_CONTROL_PUBLIC_ORIGIN: issuer,
     WEPUU_SIGNING_KEYRING_FILE: keyring, WEPUU_ACCOUNT_AUTH_SECRETS_FILE: authSecretsFile,
     WEPUU_OAUTH_ARTIFACT_KEYS_JSON: JSON.stringify([randomBytes(32).toString('base64url')]),
@@ -131,13 +140,52 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
   await signing.publish({ kid: key.kid, custodyReference: 'multisite', publicJwk: key.publicJwk,
     publishedAt: new Date(Date.now() - 21 * 60_000) });
   assert.equal(await signing.activate(key.kid), true);
-  await new PostgresOAuthClientRepository(database).provisionP3aLifecycleTestClient();
+  if (guarded) {
+    await assert.rejects(assertRefreshGuard(database), /desktop_refresh_guard_required/u);
+    await pool.query(await readFile(join(source, '..', 'profiles', 'refresh-guard-v1.sql'), 'utf8'));
+    await assert.rejects(assertRefreshGuard(database), /desktop_refresh_guard_required/u);
+    const guardSql = await readFile(join(source, '..', 'profiles', 'refresh-guard-v2.sql'), 'utf8');
+    const operator = await pool.connect();
+    try {
+      // The isolated transaction simulates a stale ledger without persisting it.
+      await operator.query('BEGIN');
+      await operator.query("UPDATE public.wepuu_schema_migrations SET sha256 = repeat('0', 64) WHERE name = '015_email_otp_send_budget.sql'");
+      await assert.rejects(operator.query(guardSql), /refresh_guard_ledger_mismatch/u);
+      await operator.query('ROLLBACK');
+      const previous = await operator.query("SELECT 1 FROM pg_trigger WHERE tgname = 'guard_refresh_v1' AND tgenabled='O'");
+      assert.equal(previous.rowCount, 1);
+      await operator.query(guardSql);
+      await assert.rejects(operator.query(guardSql), /refresh_guard_already_installed/u);
+    } finally {
+      await operator.query('ROLLBACK');
+      operator.release();
+    }
+    await assertRefreshGuard(database);
+    await pool.query('ALTER TABLE platform.grants DISABLE TRIGGER expire_refresh_v2');
+    await assert.rejects(assertRefreshGuard(database), /desktop_refresh_guard_required/u);
+    await pool.query('ALTER TABLE platform.grants ENABLE TRIGGER expire_refresh_v2');
+    await pool.query('ALTER FUNCTION oauth.guard_refresh_v2() SECURITY INVOKER');
+    await assert.rejects(assertRefreshGuard(database), /desktop_refresh_guard_required/u);
+    await pool.query('ALTER FUNCTION oauth.guard_refresh_v2() SECURITY DEFINER');
+    await assertRefreshGuard(database);
+    await pool.query(`INSERT INTO oauth.clients (client_id,registration_mode,redirect_uris,metadata_digest,status)
+      VALUES ($1,'pre-registered',$2::jsonb,'sha256:e2e-loopback-20261009','active')`,
+    [clientId, JSON.stringify(['http://127.0.0.1/callback'])]);
+    const repository = new PostgresOAuthClientRepository(database);
+    const desktop = 'http://127.0.0.1/callback/desktopfixture';
+    await repository.registerP3b1CodexDesktopCallback(desktop);
+    await repository.updateP3b1CliCallback(desktop, 'http://127.0.0.1/callback/cliFixture12', 'register');
+  } else {
+    await new PostgresOAuthClientRepository(database).provisionP3aLifecycleTestClient();
+  }
 
   let otp = '';
   const auth = createAccountAuth({ databaseUrl: target.href, applicationName: 'wepuu-multisite-auth', publicOrigin: issuer,
     secrets, emailSender: { async send(message) { otp = message.otp; return 'accepted'; } } });
   accountAuth = auth;
   const headers = { origin: issuer, 'content-type': 'application/json', [ACCOUNT_AUTH_DELIVERY_ID_HEADER]: 'delivery_MULTISITE_0001' };
+  await pool.query('INSERT INTO auth."user" (id,name,email,"emailVerified") VALUES ($1,$2,$3,true)',
+    ['multi-user', 'Existing', 'multisite@example.test']);
   const send = await auth.handle(new Request(`${issuer}/api/auth/email-otp/send-verification-otp`, {
     method: 'POST', headers, body: JSON.stringify({ email: 'multisite@example.test', type: 'sign-in' })
   }));
@@ -166,6 +214,16 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
     cookieKeys: [randomBytes(32).toString('base64url'), randomBytes(32).toString('base64url')] }, environment);
   running = service;
   const browser = new Browser(`http://127.0.0.1:${port}`);
+  if (guarded) {
+    assert.equal((await browser.request('/health/ready')).status, 200);
+    await pool.query('ALTER TABLE platform.grants DISABLE TRIGGER expire_refresh_v2');
+    try {
+      assert.equal((await browser.request('/health/ready')).status, 503);
+    } finally {
+      await pool.query('ALTER TABLE platform.grants ENABLE TRIGGER expire_refresh_v2');
+    }
+    assert.equal((await browser.request('/health/ready')).status, 200);
+  }
   browser.accept(login);
   const business = new GrantService({ repository: new PostgresGrantRepository(database, {
     tenantId, accountId, correlationId: 'correlation_MULTISITE' }), signer: custody.consentRequestSigner(), platformIssuer: issuer });
@@ -188,8 +246,8 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
   async function interaction(index: number, jar = browser, scope = 'mcp:read'): Promise<{ path: string; verifier: string; state: string }> {
     const verifier = randomBytes(32).toString('base64url');
     const state = randomBytes(24).toString('base64url');
-    const params = new URLSearchParams({ client_id: clientId, response_type: 'code', redirect_uri: 'http://127.0.0.1:49152/callback',
-      resource: resources[index] ?? '', scope, prompt: 'consent', code_challenge_method: 'S256',
+    const params = new URLSearchParams({ client_id: clientId, response_type: 'code', redirect_uri: redirectUri,
+      resource: resources[index] ?? '', scope, ...(guarded && scope.includes('offline_access') ? {} : { prompt: 'consent' }), code_challenge_method: 'S256',
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), state });
     let path = `/auth?${params}`;
     let response = await jar.request(path);
@@ -223,6 +281,7 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
       assert.ok(location !== null, 'consent_redirect');
       const callback = new URL(location, issuer);
       if (callback.origin === 'http://127.0.0.1:49152') {
+        assert.equal(callback.origin + callback.pathname === redirectUri, true, 'exact_return_path');
         assert.equal(callback.searchParams.get('iss') === issuer, true, 'callback_issuer');
         assert.equal(callback.searchParams.get('state') === input.state, true, 'callback_state');
         const code = callback.searchParams.get('code');
@@ -236,7 +295,7 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
   async function exchange(input: Awaited<ReturnType<typeof interaction>>, code: string, index: number,
     jar = browser, targetResource = resources[index]): Promise<Response> {
     return jar.request('/token', new URLSearchParams({ client_id: clientId, grant_type: 'authorization_code',
-      redirect_uri: 'http://127.0.0.1:49152/callback', resource: targetResource ?? '', code, code_verifier: input.verifier }));
+      redirect_uri: redirectUri, resource: targetResource ?? '', code, code_verifier: input.verifier }));
   }
   async function verifyToken(response: Response, index: number): Promise<{ access_token: string; refresh_token?: string }> {
     const body = await response.json() as { access_token: string; refresh_token?: string; error?: string };
@@ -262,6 +321,17 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
   const before = await pool.query('SELECT id,status,updated_at FROM platform.grants ORDER BY id');
   assert.equal(before.rowCount, 0);
   await issue(0);
+  if (guarded) await t.test('an independently registered CLI path exchanges a code without displacing Desktop', async () => {
+    const previous = redirectUri;
+    try {
+      redirectUri = 'http://127.0.0.1:49152/callback/cliFixture12';
+      const cli = await issue(0, browser, 'mcp:read offline_access');
+      assert.ok(cli.refresh_token, 'cli_refresh_present');
+    } finally {
+      redirectUri = previous;
+    }
+    await issue(0);
+  });
   const second = await interaction(1);
   const row = await pool.query<{ payload: { grantId?: string } }>(
     `SELECT payload FROM oauth.provider_artifacts WHERE model='Interaction' AND artifact_id=$1`, [second.path.split('/').at(-1)]);
@@ -313,7 +383,7 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
       [grants[0], JSON.stringify({ ...originalPayload, ...mutation })]);
     try {
       const params = new URLSearchParams({ client_id: clientId, response_type: 'code',
-        redirect_uri: 'http://127.0.0.1:49152/callback', resource: resources[0], scope: 'mcp:read',
+        redirect_uri: redirectUri, resource: resources[0], scope: 'mcp:read',
         code_challenge_method: 'S256', code_challenge: createHash('sha256').update(randomBytes(32)).digest('base64url') });
       const denied = await browser.request(`/auth?${params}`);
       assert.equal(denied.status >= 400, true, 'corrupt_provider_binding_denied');
@@ -334,6 +404,17 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
     assert.equal(body.error, 'invalid_grant');
     assert.equal(body.access_token === undefined, true, 'no_token_on_denial');
   }
+  if (guarded) await t.test('refresh loses a concurrent Grant update without consuming the token', async () => {
+    const blocker = await pool.connect();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query("SELECT id FROM platform.grants WHERE id=$1 FOR UPDATE", [grants[0]]);
+      await invalidGrant(await refresh(offlineA.refresh_token ?? '', 0));
+    } finally {
+      await blocker.query('ROLLBACK');
+      blocker.release();
+    }
+  });
   const rotatedA = await verifyToken(await refresh(offlineA.refresh_token ?? '', 0), 0);
   assert.equal(typeof rotatedA.refresh_token === 'string' && rotatedA.refresh_token !== offlineA.refresh_token, true, 'refresh_rotation');
   const offlineB = await issue(1, browser, 'mcp:read offline_access');
@@ -362,4 +443,100 @@ test('real Authorization HTTP binds same-client sequential and interleaved resou
   assert.equal(events.rowCount, 2, 'one_event_per_grant');
   assert.equal(events.rows.filter((r) => r.grant_id === grants[0] && r.reason === 'refresh_replay').length, 1);
   assert.equal(events.rows.filter((r) => r.grant_id === grants[1] && r.reason === 'token_revoked').length, 1);
-});
+  if (guarded) await t.test('parallel provider cleanup serializes only the same grant', async () => {
+    const holder = await pool.connect();
+    const codec = new SecretArtifactCodec([randomBytes(32)]);
+    const adapters = ['AccessToken', 'RefreshToken', 'AuthorizationCode'].map(model =>
+      new PostgresOidcAdapter(model, database, codec));
+    let pending: Promise<boolean[]> | undefined;
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 2901))', [grants[0]]);
+      const pid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid;
+      assert.ok(pid);
+      pending = Promise.all(adapters.map(adapter => adapter.revokeByGrantId(grants[0]).then(() => true, () => false)));
+      let waiting = 0;
+      for (let i = 0; i < 100 && waiting < adapters.length; i++) {
+        const result = await holder.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_locks waiter JOIN pg_locks owner
+             USING (database, classid, objid, objsubid, locktype)
+           WHERE owner.pid=$1 AND owner.granted AND owner.locktype='advisory' AND NOT waiter.granted`, [pid]);
+        waiting = result.rows[0]?.n ?? 0;
+        if (waiting < adapters.length) await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.equal(waiting, adapters.length);
+      await new PostgresOidcAdapter('AccessToken', database, codec).revokeByGrantId(grants[1]);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+    assert.deepEqual(await pending, [true, true, true]);
+    assert.equal((await pool.query<{ n: number }>('SELECT count(*)::int AS n FROM oauth.revocation_outbox')).rows[0]?.n, 2);
+  });
+  if (guarded) await t.test('concurrent control revocation expires the committed successor and fences late writes', async () => {
+    const grantId = 'grant_MULTISITE_RENEWED';
+    await pool.query(`INSERT INTO platform.grants
+      (tenant_id,id,site_id,subject_id,client_id,scopes,consent_challenge_hash,consent_expires_at,status,consent_version)
+      SELECT tenant_id,$2,site_id,subject_id,client_id,scopes,consent_challenge_hash,consent_expires_at,'active',consent_version
+      FROM platform.grants WHERE id=$1`, [grants[0], grantId]);
+    const adapter = new PostgresOidcAdapter('RefreshToken', database,
+      new SecretArtifactCodec([randomBytes(32)]), new RateLimitSubjectCodec(randomBytes(32)));
+    const payload = { accountId, grantId, clientId, resource: resources[0], scope: 'mcp:read offline_access' };
+    const issueRefresh = (change = {}) => adapter.upsert(randomBytes(32).toString('hex'), { ...payload, ...change }, 600);
+    for (const change of [{ grantId: grants[0] }, { resource: resources[1] }, { clientId: 'wrong_client' },
+      { accountId: 'wrong_account' }, { scope: 'mcp:content.write offline_access' }]) {
+      await assert.rejects(issueRefresh(change), { error: 'invalid_grant' });
+    }
+    await pool.query("UPDATE platform.tenant_memberships SET status='revoked' WHERE tenant_id=$1 AND account_id=$2",
+      [tenantId, accountId]);
+    await assert.rejects(issueRefresh(), { error: 'invalid_grant' });
+    await pool.query("UPDATE platform.tenant_memberships SET status='active' WHERE tenant_id=$1 AND account_id=$2",
+      [tenantId, accountId]);
+
+    const writer = await pool.connect();
+    const control = await pool.connect();
+    try {
+      await writer.query('BEGIN');
+      await writer.query('SET LOCAL ROLE wepuu_auth');
+      await writer.query(`INSERT INTO oauth.secret_artifacts
+        (model,lookup_version,artifact_hash,partition_kind,payload,expires_at)
+        VALUES ('RefreshToken',1,$1,'global',$2,now()+interval '10 minutes')`, [randomBytes(32), payload]);
+      const pid = (await writer.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid;
+      assert.ok(pid);
+      await control.query('BEGIN');
+      await control.query('SET LOCAL ROLE wepuu_control');
+      await control.query("SELECT set_config('app.tenant_id',$1,true),set_config('app.account_id',$2,true)", [tenantId,accountId]);
+      const revoking = control.query<{ changed: boolean }>('SELECT oauth.revoke_grant_with_event($1,$2) AS changed', [tenantId,grantId])
+        .then(result => result.rows[0]?.changed, () => false);
+      let blocked = false;
+      for (let i = 0; i < 100 && !blocked; i++) {
+        blocked = (await pool.query<{ waiting: boolean }>(`SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+          WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))) AS waiting`, [pid])).rows[0]?.waiting === true;
+        if (!blocked) await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      await writer.query('COMMIT');
+      assert.equal(await revoking, true);
+      assert.equal(blocked, true);
+      await assert.rejects(issueRefresh(), { error: 'invalid_grant' });
+      await control.query('COMMIT');
+      await assert.rejects(issueRefresh(), { error: 'invalid_grant' });
+      // A stale expiry-only write must not resurrect the revoked successor.
+      const changed = await pool.query(
+        `UPDATE oauth.secret_artifacts SET expires_at=now()+interval '1 hour'
+         WHERE model='RefreshToken' AND payload->>'grantId'=$1`, [grantId]);
+      assert.equal(changed.rowCount, 1);
+      await assert.rejects(pool.query(
+        `UPDATE oauth.secret_artifacts SET model='AuthorizationCode'
+         WHERE model='RefreshToken' AND payload->>'grantId'=$1`, [grantId]), { code: 'WP401' });
+      const rows = await pool.query(`SELECT expires_at <= clock_timestamp() AS expired FROM oauth.secret_artifacts
+        WHERE model='RefreshToken' AND payload->>'grantId'=$1`, [grantId]);
+      assert.deepEqual(rows.rows, [{ expired: true }]);
+      assert.equal((await pool.query('SELECT 1 FROM oauth.revocation_outbox WHERE grant_id=$1', [grantId])).rowCount, 1);
+    } finally {
+      await writer.query('ROLLBACK');
+      await control.query('ROLLBACK');
+      writer.release();
+      control.release();
+    }
+  });
+}

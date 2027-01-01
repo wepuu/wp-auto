@@ -1,17 +1,22 @@
 {
   "name": "@wepuu/platform",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "packageManager": "pnpm@11.19.0",
   "engines": {
     "node": ">=26.7 <27"
   },
   "scripts": {
-    "build": "tsc -b",
+    "shared:check": "node wp-auto-shared/sync.mjs check",
+    "shared:local": "node wp-auto-shared/sync.mjs local",
+    "shared:sync": "node wp-auto-shared/sync.mjs sync",
+    "shared:watch": "node wp-auto-shared/sync.mjs watch",
+    "shared:test": "node --test wp-auto-shared/sync.test.mjs",
+    "build": "node packages/platform-ui/src/prepare-build.ts && tsc -b",
     "clean": "tsc -b --clean",
-    "typecheck": "tsc -b --pretty false",
-    "lint": "eslint apps packages",
-    "test": "tsx --test --test-concurrency=1 \"packages/*/test/*.test.ts\" \"apps/*/src/*.test.ts\" \"scripts/*.test.mjs\"",
+    "typecheck": "node wp-auto-shared/sync.mjs auto && tsc -b --pretty false",
+    "lint": "node wp-auto-shared/sync.mjs auto && eslint apps packages",
+    "test": "node wp-auto-shared/sync.mjs auto && tsx --test --test-concurrency=1 \"packages/*/test/*.test.ts\" \"apps/*/src/*.test.ts\" \"scripts/*.test.mjs\"",
     "keys:generate": "tsx packages/key-custody/src/cli.ts generate",
     "keys:inspect": "tsx packages/key-custody/src/cli.ts inspect",
     "keys:publish": "pnpm build && node packages/database/dist/signing-keys-cli.js publish",

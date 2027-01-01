@@ -21,16 +21,23 @@ function certificateFixture(directory: string): { server: ServerOptions; ca: str
     const pfxPath = join(directory, 'server.pfx');
     const derPath = join(directory, 'server.cer');
     const quote = (value: string): string => value.replaceAll("'", "''");
+    // Keep the fixture ephemeral. No user certificate store or machine trust changes.
     const script = [
-      "$password=ConvertTo-SecureString -String 'test-only-password' -Force -AsPlainText",
-      "$certificate=New-SelfSignedCertificate -DnsName 'site.example.test' -CertStoreLocation 'Cert:\\CurrentUser\\My' -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -KeyExportPolicy Exportable -NotAfter ([DateTime]::UtcNow.AddDays(1))",
+      "$ErrorActionPreference='Stop'",
+      '$rsa=[Security.Cryptography.RSA]::Create(2048)',
       'try {',
-      `Export-PfxCertificate -Cert $certificate -FilePath '${quote(pfxPath)}' -Password $password | Out-Null`,
-      `[IO.File]::WriteAllBytes('${quote(derPath)}',$certificate.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert))`,
-      '} finally {',
-      'Remove-Item -LiteralPath ("Cert:\\CurrentUser\\My\\" + $certificate.Thumbprint) -Force',
-      '}'
-    ].join(';');
+      "$request=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=site.example.test',$rsa,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)",
+      '$san=[Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()',
+      "$san.AddDnsName('site.example.test')",
+      '$request.CertificateExtensions.Add($san.Build())',
+      '$now=[DateTimeOffset]::UtcNow',
+      '$certificate=$request.CreateSelfSigned($now.AddMinutes(-1),$now.AddDays(1))',
+      'try {',
+      `[IO.File]::WriteAllBytes('${quote(pfxPath)}',$certificate.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx,'test-only-password'))`,
+      `[IO.File]::WriteAllBytes('${quote(derPath)}',$certificate.RawData)`,
+      '} finally { $certificate.Dispose() }',
+      '} finally { $rsa.Dispose() }'
+    ].join('\n');
     execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: 'pipe' });
     const ca = pemFromDer(readFileSync(derPath));
     return { server: { pfx: readFileSync(pfxPath), passphrase: 'test-only-password' }, ca };

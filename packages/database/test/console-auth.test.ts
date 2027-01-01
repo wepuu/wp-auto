@@ -3,11 +3,21 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import {
   Database,
+  migrationProfile,
   PostgresAccountAuthLinkStore,
   PostgresConsoleAuthStore
 } from '../src/index.js';
 
 const connectionString = process.env['WEPUU_TEST_DATABASE_URL'];
+
+test('migration CLI never implicitly selects console or accepts trailing flags', () => {
+  assert.equal(migrationProfile(['migrate']), 'authorization');
+  assert.equal(migrationProfile(['migrate', '--profile=authorization']), 'authorization');
+  assert.equal(migrationProfile(['migrate', '--profile=console']), 'console');
+  for (const args of [[], ['migrate', '--all'], ['migrate', '--profile=console', 'extra'], ['start']]) {
+    assert.throws(() => migrationProfile(args), /usage/u);
+  }
+});
 
 test('console handoff is one-time, hash-only and bounded by the Better Auth session', {
   skip: connectionString === undefined
@@ -15,8 +25,9 @@ test('console handoff is one-time, hash-only and bounded by the Better Auth sess
   assert.ok(connectionString);
   const database = new Database({ connectionString, applicationName: 'wepuu-console-auth-test' });
   t.after(() => database.close());
-  await database.migrate();
-  await database.migrate();
+  await database.migrate('console');
+  await database.migrate('console');
+  await database.checkReady(true);
   const admin = database.poolForMigrationsAndTests;
   await admin.query('TRUNCATE platform.accounts CASCADE');
   await admin.query('TRUNCATE auth."user" CASCADE');

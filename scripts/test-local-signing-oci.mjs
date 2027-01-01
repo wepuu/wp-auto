@@ -154,7 +154,7 @@ try {
     WEPUU_LEGAL_PROVIDER_NAME: 'WePuu OCI Test Operator', WEPUU_TERMS_URL: 'https://wepuu.com/terms',
     WEPUU_PRIVACY_URL: 'https://wepuu.com/privacy', WEPUU_SUPPORT_URL: 'https://wepuu.com/support',
     WEPUU_STATUS_URL: 'https://status.wepuu.com', WEPUU_DATA_REGION_LABEL: 'OCI Test Region',
-    WEPUU_RELEASE_VERSION: '0.5.0-local', WEPUU_RELEASE_REVISION: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    WEPUU_RELEASE_VERSION: '0.5.1-local', WEPUU_RELEASE_REVISION: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     WEPUU_IDENTITY_PROVIDER_LABEL: 'OCI Test OIDC', WEPUU_RETENTION_POLICY_VERSION: '2026-10-08',
     WEPUU_COMPATIBILITY_MATRIX_VERSION: '2026-10'
   };

@@ -1,0 +1,7 @@
+# ADR-022 · Explicit Desktop offline consent in local isolation
+
+Local experiment only. The installed native client can request offline_access but omits prompt=consent. The provider drops offline_access without that prompt. Enable WEPUU_LOCAL_DESKTOP_CONSENT=1 only for the isolated test issuer. Require an existing registered native redirect, a single client and exact read plus offline request. Require the consent interaction before exchange. Preserve explicit prompts, scope, local WordPress approval, account, membership, resource, Grant, PKCE and provider checks. Explain refresh in both languages. No implicit offline upgrade. No changes to token policy, storage, schema, migrations, connector or production. Ambiguous or unsupported requests follow the original provider rules. Roll back by removing the local switch and restarting. Existing grants still require explicit revocation. No release approval.
+
+## Refresh after revocation
+
+The first isolated run rejected the MCP call but persisted a successor after revocation. The provider saves its successor before access-token signing. In the same local profile, reject Desktop refresh lookup if the original grant, account, resource, scopes or tenant membership no longer match. Retain provider checks and final claim validation. This lookup does not guarantee serialization against concurrent revocation. No database role changes or migrations.

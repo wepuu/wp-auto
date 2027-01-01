@@ -1,7 +1,7 @@
 {
   "name": "@wepuu/authorization-service",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "exports": { ".": "./dist/server.js" },
   "types": "./dist/server.d.ts",
@@ -12,6 +12,6 @@
     "@wepuu/oauth-provider": "workspace:*",
     "@wepuu/pairing": "workspace:*",
     "@wepuu/platform-ui": "workspace:*",
-    "zod": "4.6.5"
+    "zod": "4.6.6"
   }
 }

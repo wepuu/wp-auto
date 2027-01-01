@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { spawn, execFile as execFileCallback } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -180,19 +180,28 @@ function errorClass(output) {
   return 'unclassified';
 }
 
-async function runScenario(executable, mode, scenario, callbackPath, home) {
-  const mock = await createMockAuthorizationServer();
-  const overrides = [
-    `mcp_servers.${SERVER_NAME}.url="${mock.base}/mcp"`,
-    `mcp_servers.${SERVER_NAME}.oauth_resource="${mock.base}/mcp"`,
+export async function writeProbeProfile(home, base, callbackPath) {
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/u.test(base) || new URL(base).origin !== base
+      || !['/callback', `/callback/${CALLBACK_ID}`].includes(callbackPath)) {
+    throw new Error('mock_profile_invalid');
+  }
+  const settings = [
+    `mcp_servers.${SERVER_NAME}.url="${base}/mcp"`,
+    `mcp_servers.${SERVER_NAME}.oauth_resource="${base}/mcp"`,
     `mcp_servers.${SERVER_NAME}.oauth.client_id="${CLIENT_ID}"`,
     `mcp_servers.${SERVER_NAME}.oauth.callback_url="http://127.0.0.1${callbackPath}"`,
     `mcp_servers.${SERVER_NAME}.scopes=["mcp:read"]`,
-    'mcp_oauth_credentials_store_mode="file"', 'analytics.enabled=false',
-  ].flatMap((value) => ['-c', value]);
-  const args = mode === 'cli' ? [...overrides, 'mcp', 'login', SERVER_NAME, '--no-browser']
-    : ['app-server', '--stdio', ...overrides];
+    'mcp_oauth_credentials_store="file"', 'analytics.enabled=false',
+  ];
+  await writeFile(path.join(home, 'config.toml'), settings.join('\n') + '\n', { flag: 'wx', mode: 0o600 });
+}
+
+async function runScenario(executable, mode, scenario, callbackPath, home) {
+  const mock = await createMockAuthorizationServer();
+  const args = mode === 'cli' ? ['mcp', 'login', SERVER_NAME, '--no-browser']
+    : ['app-server', '--stdio'];
   try {
+    await writeProbeProfile(home, mock.base, callbackPath);
     const result = await withBoundedProcess(executable, args, { cwd: home, env: isolatedEnvironment(home) },
       async ({ child, exit, signal, output }) => {
         if (mode === 'cli') {

@@ -1,6 +1,7 @@
 name: Phase 2 Platform
 
 on:
+  workflow_call:
   workflow_dispatch:
   pull_request:
   push:
@@ -36,6 +37,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 26.7.0
+      - name: Verify local WP-Auto shared snapshot
+        run: node wp-auto-shared/sync.mjs local
       - name: Enable pinned pnpm
         run: npm install --global pnpm@11.19.0
       - name: Install foundation dependencies
@@ -45,7 +48,10 @@ jobs:
           docker compose
           --env-file deploy/wpauto-vps/runtime.env.example
           --file deploy/wpauto-vps/compose.yaml
+          --file deploy/wpauto-vps/compose.same-origin.yaml
           config --quiet
+      - name: Check same-origin rollout and rollback configuration
+        run: node scripts/check-same-origin.mjs
       - name: Strict checks
         run: pnpm check
       - name: PostgreSQL migration and isolation tests
@@ -73,12 +79,14 @@ jobs:
           php /work/php-site-proof.php |
           node scripts/verify-site-proof-stdin.mjs
       - name: Dependency audit
-        run: pnpm audit --audit-level high
+        run: pnpm audit --audit-level low
       - name: SBOM and license metadata
         run: env -u NODE_PATH pnpm sbom:check
       - name: Install retained conformance dependencies
         working-directory: spikes/oauth-conformance
-        run: npm ci
+        run: |
+          npm ci
+          npm audit --audit-level=low
       - name: Retained OAuth conformance suite
         working-directory: spikes/oauth-conformance
         run: npm run test:persistent

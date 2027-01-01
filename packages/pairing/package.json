@@ -1,7 +1,7 @@
 {
   "name": "@wepuu/pairing",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "exports": { ".": "./dist/index.js" },
   "types": "./dist/index.d.ts",
@@ -9,6 +9,6 @@
     "@wepuu/contracts": "workspace:*",
     "ipaddr.js": "2.2.0",
     "jose": "6.2.12",
-    "zod": "4.6.5"
+    "zod": "4.6.6"
   }
 }

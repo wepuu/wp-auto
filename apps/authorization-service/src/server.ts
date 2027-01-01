@@ -1,12 +1,16 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { accountAuthFromEnvironment, accountAuthHeaders } from '@wepuu/account-auth';
 import {
   Database,
+  P3B1_CODEX_CLIENT_ID,
+  verifyRefreshGuard,
   PostgresAccountAuthLinkStore,
   PostgresAccountRegistry,
+  PostgresAccountWorkspaceStore,
   PostgresAuthorizationGrantRepository,
   PostgresGrantClaimsResolver,
   PostgresOAuthRateLimiter,
@@ -28,12 +32,26 @@ import { allowRegisteredNativeLoopbackPort, createAuthorizationProvider, GrantDi
   grantFailureDiagnostic, type GrantDiagnosticStage } from '@wepuu/oauth-provider';
 import { HttpsRevocationDelivery, RevocationWorker } from './revocation-worker.js';
 import {
+  permissionCopy,
+  sharedCopy,
+  consoleAssets,
+  consoleAssetUrl,
   escapeHtml,
+  icon,
   loadPublicDeploymentConfig,
-  renderInteractionPage,
+  renderFlowPage,
   UI_CSP,
   UI_STYLES
 } from '@wepuu/platform-ui';
+
+// The authorization service can run independently of the console.
+const consentAssets = ['console.css', 'language.js', 'brandIcon.svg', 'icons.svg', 'inter.woff2', 'dm-mono.woff2'] as const;
+
+export async function readConsentAsset(path: string): Promise<{ type: string; body: Buffer } | undefined> {
+  const file = consentAssets.find(name => path === '/assets/console/' + name);
+  if (!file) return undefined;
+  return { type: consoleAssets[file], body: await readFile(consoleAssetUrl(file)) };
+}
 
 export const INTERACTION_REFERRER_POLICY = 'strict-origin';
 export const CONSENT_SUBMISSION_SCRIPT = `(() => {
@@ -65,7 +83,7 @@ export const CONSENT_SUBMISSION_SCRIPT = `(() => {
   }
 })();`;
 const consentScriptHash = createHash('sha256').update(CONSENT_SUBMISSION_SCRIPT, 'utf8').digest('base64');
-export const CONSENT_INTERACTION_CSP = UI_CSP.replace(
+export const CONSENT_INTERACTION_CSP = (UI_CSP + "; font-src 'self'").replace(
   "script-src 'self'",
   `script-src 'self' 'sha256-${consentScriptHash}'`
 );
@@ -124,6 +142,45 @@ const mcpScopeOrder = [
   'mcp:read', 'mcp:content.write', 'mcp:media.write', 'mcp:taxonomy.write', 'mcp:seo.write'
 ] as const;
 const mcpScopes = new Set<string>(mcpScopeOrder);
+
+export function renderConsentPage(input: Readonly<{
+  offline?: boolean;
+  productName: string;
+  clientId: string;
+  resource: string;
+  scopes: readonly string[];
+  csrf: string;
+}>): string {
+  const site = new URL(input.resource);
+  const permissions = input.scopes.map(scope => {
+    if (!Object.hasOwn(permissionCopy, scope)) throw new Error('unsupported_consent_scope');
+    const [glyph, name, nameZh, detail, detailZh] = permissionCopy[scope as keyof typeof permissionCopy];
+    return `<li><span class="permission-icon">${icon(glyph)}</span><div>
+      <div class="permission-name"><strong data-zh="${escapeHtml(nameZh)}">${escapeHtml(name)}</strong><code>${escapeHtml(scope)}</code></div>
+      <p data-zh="${escapeHtml(detailZh)}">${escapeHtml(detail)}</p></div></li>`;
+  }).join('');
+  return renderFlowPage({
+    title: `${input.productName} authorization`, titleZh: `${input.productName} 客户端授权`, connection: 'client',
+    card: `<h1 id="flow-heading" data-zh="确认客户端访问权限">Authorize direct MCP access</h1>
+      <p class="flow-intro" data-zh="请核对目标网站和请求的权限。仅在你本人发起请求时允许访问。">Check the site and permissions below. Approve only if you started this request.</p>
+      <dl class="flow-info">
+        <div><dt data-zh="${escapeHtml(sharedCopy.clientId[1])}">${escapeHtml(sharedCopy.clientId[0])}</dt><dd><bdi>${escapeHtml(input.clientId)}</bdi></dd></div>
+        <div><dt data-zh="目标网站">Target site</dt><dd><bdi>${escapeHtml(site.host)}</bdi></dd></div>
+        <div><dt data-zh="MCP 资源地址">MCP resource</dt><dd><bdi dir="ltr">${escapeHtml(input.resource)}</bdi></dd></div>
+      </dl>
+      ${input.offline ? '<p class="flow-tip" data-zh="离线访问 (offline_access) 允许客户端在关闭浏览器后续期。可在控制台撤销授权。">Offline access (offline_access) lets the client renew access after you close the browser. Revoke access in the console.</p>' : ''}
+      <section class="permissions"><h2 data-zh="${escapeHtml(sharedCopy.requestedPermissions[1])}">${escapeHtml(sharedCopy.requestedPermissions[0])}</h2><ul>${permissions}</ul></section>
+      <div class="flow-tip">${icon('shield')}<span data-zh="客户端直连此网站。WordPress 仍会检查本地权限。WP-Auto 不接收工具输入或结果。">The client connects directly to this site. WordPress still checks local permissions. WP-Auto never receives tool inputs or results.</span></div>
+      <form method="post" data-wepuu-consent><input type="hidden" name="csrf" value="${escapeHtml(input.csrf)}">
+        <div class="flow-actions">
+          <button name="decision" value="deny" type="submit" data-zh="${escapeHtml(sharedCopy.deny[1])}">${escapeHtml(sharedCopy.deny[0])}</button>
+          <button name="decision" value="approve" type="submit">${icon('check')}<span data-zh="${escapeHtml(sharedCopy.allow[1])}">${escapeHtml(sharedCopy.allow[0])}</span></button>
+        </div>
+        <p data-wepuu-submit-status role="status" hidden data-zh="正在提交你的选择…">Submitting your decision…</p>
+      </form><script>${CONSENT_SUBMISSION_SCRIPT}</script>`
+  });
+}
+
 const CsrfPayloadSchema = z.object({
   uid: z.string().min(8).max(256),
   accountId: z.string().min(8).max(128),
@@ -174,6 +231,57 @@ export function interactionResource(params: Record<string, unknown>): string | u
     && resource.every((candidate) => typeof candidate === 'string' && candidate === first)
     ? first
     : undefined;
+}
+
+// The provider saves the next refresh token before signing the access token.
+// Check the original business grant before the provider can rotate a Desktop token.
+export async function desktopRefreshAllowed(
+  payload: Record<string, unknown>,
+  grants: Pick<PostgresAuthorizationGrantRepository, 'resolveExact'>,
+  workspace: { listMemberships(accountId: string): Promise<readonly { tenantId: string; status: string }[]> },
+  accounts: Pick<PostgresAccountRegistry, 'isActive'>
+): Promise<boolean> {
+  const { accountId, grantId, clientId, resource, scope } = payload;
+  if (typeof accountId !== 'string' || typeof grantId !== 'string' || typeof resource !== 'string'
+      || clientId !== P3B1_CODEX_CLIENT_ID || typeof scope !== 'string') return false;
+  const scopes = scope.split(' ').filter(s => s !== 'openid' && s !== 'offline_access');
+  if (!scopes.length || scopes.some(s => !mcpScopes.has(s)) || !await accounts.isActive(accountId)) return false;
+  const binding = await grants.resolveExact({ subjectId: accountId, clientId, resource, scopes });
+  if (!binding || binding.grantId !== grantId || binding.subjectId !== accountId
+      || binding.clientId !== clientId || binding.resource !== resource || !binding.siteId
+      || binding.scopes.length !== scopes.length || !binding.scopes.every(s => scopes.includes(s))) return false;
+  return (await workspace.listMemberships(accountId)).some(member =>
+    member.tenantId === binding.tenantId && member.status === 'active');
+}
+
+// The compatibility switch must never implicitly enable a new issuer.
+export function desktopConsentProfile(issuer: string, env: NodeJS.ProcessEnv): 'off' | 'local' | 'guarded' {
+  const mode = env['WEPUU_DESKTOP_OFFLINE_CONSENT'];
+  const local = env['WEPUU_LOCAL_DESKTOP_CONSENT'];
+  const production = env['WEPUU_DEPLOYMENT_MODE'] === 'production';
+  const isolated = issuer === 'https://auth.example.test';
+  if (mode === '1' && local !== '1' && (issuer === 'https://auth.wpauto.cc'
+      || (!production && (isolated || issuer === 'https://auth.multisite.example.test')))) return 'guarded';
+  if (mode === undefined && !production && isolated && local === '1') return 'local';
+  if ((mode === undefined || mode === '0') && (local === undefined || local === '0'
+      || (local === '1' && !isolated))) return 'off';
+  throw new Error('desktop_consent_configuration_invalid');
+}
+
+export async function assertRefreshGuard(database: Database): Promise<void> {
+  await database.withAuthorizationService(verifyRefreshGuard);
+}
+
+// Request an explicit decision for the registered Desktop profile. Never add a scope.
+export function requireDesktopOfflineConsent(url: URL, registered: boolean, enabled: boolean): void {
+  const q = url.searchParams;
+  if (!enabled || !registered || q.has('prompt') || q.has('request') || q.has('request_uri')
+      || q.get('client_id') !== P3B1_CODEX_CLIENT_ID || q.get('response_type') !== 'code'
+      || q.get('code_challenge_method') !== 'S256' || !q.get('code_challenge') || !q.get('state')
+      || !q.get('resource') || !/^http:\/\/127\.0\.0\.1:\d+\/callback\/[\w-]{8,64}$/u.test(q.get('redirect_uri') ?? '')
+      || [...q.keys()].some(key => q.getAll(key).length !== 1)) return;
+  const scopes = q.get('scope')?.split(' ').sort().join(' ');
+  if (scopes === 'mcp:read offline_access') q.set('prompt', 'consent');
 }
 
 export function normalizeAuthorizationResources(authorizationUrl: URL): boolean {
@@ -483,17 +591,33 @@ export async function startAuthorizationService(
     const clients = await new PostgresOAuthClientRepository(database).loadActivePublicClients();
     const providerRequestContext = createGrantRevocationContext();
     const authorizationGrants = new PostgresAuthorizationGrantRepository(database);
+    const desktopProfile = desktopConsentProfile(config.issuer, environment);
+    if (desktopProfile === 'guarded') await assertRefreshGuard(database);
+    const Adapter = createOidcAdapterFactory(
+      database,
+      secretArtifactCodecFromEnvironment(environment),
+      rateLimitCodec,
+      providerRequestContext.resolve,
+      desktopProfile === 'guarded'
+    );
+    const workspace = new PostgresAccountWorkspaceStore(database);
+    const accounts = new PostgresAccountRegistry(database);
+    class DesktopAdapter extends Adapter {
+      constructor(private readonly model: string) { super(model); }
+
+      override async find(id: string): Promise<Record<string, unknown> | undefined> {
+        const payload = await super.find(id);
+        if (this.model === 'RefreshToken' && payload?.['clientId'] === P3B1_CODEX_CLIENT_ID
+            && !await desktopRefreshAllowed(payload, authorizationGrants, workspace, accounts)) return undefined;
+        return payload;
+      }
+    }
     const provider = await createAuthorizationProvider({
       issuer: config.issuer,
       cookieKeys: config.cookieKeys,
       keyCustody: custody,
       verificationKeys,
-      adapter: createOidcAdapterFactory(
-        database,
-        secretArtifactCodecFromEnvironment(environment),
-        rateLimitCodec,
-        providerRequestContext.resolve
-      ),
+      adapter: desktopProfile !== 'off' ? DesktopAdapter : Adapter,
       resourceRegistry: new PostgresResourceRegistry(database),
       grantClaimsResolver: new PostgresGrantClaimsResolver(database),
       accountRegistry: new PostgresAccountRegistry(database),
@@ -552,6 +676,18 @@ export async function startAuthorizationService(
       let diagnosticStage: GrantDiagnosticStage = 'interaction';
       void (async () => {
       const path = new URL(request.url ?? '/', config.issuer).pathname;
+      if (request.method === 'GET' && path.startsWith('/assets/console/')) {
+        const asset = await readConsentAsset(path);
+        if (asset) {
+          response.writeHead(200, {
+            'content-type': asset.type,
+            'cache-control': 'public, max-age=3600, must-revalidate',
+            'x-content-type-options': 'nosniff'
+          });
+          response.end(asset.body);
+          return;
+        }
+      }
       if (request.method === 'GET' && path === '/assets/wepuu-v1.css') {
         response.writeHead(200, {
           'content-type': 'text/css; charset=utf-8',
@@ -568,7 +704,8 @@ export async function startAuthorizationService(
       }
       if (request.method === 'GET' && path === '/health/ready') {
         try {
-          await database.withAuthorizationService((client) => client.query('SELECT 1').then(() => undefined));
+          if (desktopProfile === 'guarded') await assertRefreshGuard(database);
+          else await database.withAuthorizationService((client) => client.query('SELECT 1').then(() => undefined));
           if (!await signingKeys.isActive(lifecycle.active.kid)) throw new Error('signing_key_not_active');
           await custody.describeSigningKey();
           response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -719,8 +856,8 @@ export async function startAuthorizationService(
             expiresAt: Math.floor(Date.now() / 1_000) + 300,
             nonce: randomBytes(24).toString('base64url')
           }, config.cookieKeys[0] ?? '');
-          const displayResource = escapeHtml(new URL(resource).hostname);
-          const scopeItems = scopes.map((scope) => `<li>${escapeHtml(scope)}</li>`).join('');
+          const page = renderConsentPage({ productName: deployment.productName, clientId, resource, scopes, csrf,
+            offline: typeof params['scope'] === 'string' && params['scope'].split(' ').includes('offline_access') });
           response.writeHead(200, {
             'content-type': 'text/html; charset=utf-8',
             'cache-control': 'no-store',
@@ -731,12 +868,7 @@ export async function startAuthorizationService(
             'content-security-policy': interactionCsp,
             'x-content-type-options': 'nosniff'
           });
-          response.end(renderInteractionPage({
-            title: `${deployment.productName} authorization`,
-            heading: 'Authorize direct MCP access.',
-            message: `The client will connect directly to ${displayResource}. WePuu will not receive its tool inputs or results.`,
-            content: `<h2>Approved ceiling</h2><ul class="scope-list">${scopeItems}</ul><form method="post" data-wepuu-consent><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><div class="actions"><button name="decision" value="approve" type="submit">Approve access</button><button class="danger" name="decision" value="deny" type="submit">Deny</button></div><p data-wepuu-submit-status role="status" hidden>Authorizing…</p></form><script>${CONSENT_SUBMISSION_SCRIPT}</script>`
-          }));
+          response.end(page);
           return;
         }
         const form = submittedForm;
@@ -794,8 +926,10 @@ export async function startAuthorizationService(
           writeInteractionError(response);
           return;
         }
-        request.url = `${authorizationUrl.pathname}${authorizationUrl.search}`;
-        await allowRegisteredNativeLoopbackPort(provider, authorizationUrl);
+        const registered = await allowRegisteredNativeLoopbackPort(provider, authorizationUrl);
+        requireDesktopOfflineConsent(authorizationUrl, registered,
+          desktopProfile !== 'off');
+        request.url = authorizationUrl.pathname + authorizationUrl.search;
       }
       try {
         await callback(request, response);

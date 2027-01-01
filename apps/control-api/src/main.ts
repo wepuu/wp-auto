@@ -164,7 +164,7 @@ const app = buildControlApi({
       process.stderr.write(`${JSON.stringify(event)}\n`);
     }
   },
-  readiness: () => database.checkReady(),
+  readiness: () => database.checkReady(new URL(appOrigin).origin !== new URL(authOrigin).origin),
   accountAuth,
   metrics,
   loginTransactions,

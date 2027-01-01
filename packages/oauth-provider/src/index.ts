@@ -180,6 +180,10 @@ function nativeLoopbackRedirectMatches(registered: string, candidate: string): b
     && observed.protocol === expected.protocol
     && observed.hostname === expected.hostname
     && observed.port !== ''
+    && observed.port !== '0'
+    && observed.href === candidate
+    && expected.href === registered
+    && candidate === 'http://127.0.0.1:' + observed.port + expected.pathname + expected.search
     && observed.username === ''
     && observed.password === ''
     && observed.pathname === expected.pathname
@@ -194,7 +198,8 @@ export async function allowRegisteredNativeLoopbackPort(
 ): Promise<boolean> {
   const clientId = authorizationUrl.searchParams.get('client_id');
   const redirectUri = authorizationUrl.searchParams.get('redirect_uri');
-  if (clientId === null || redirectUri === null) return false;
+  if (clientId === null || redirectUri === null || authorizationUrl.searchParams.getAll('client_id').length !== 1
+    || authorizationUrl.searchParams.getAll('redirect_uri').length !== 1) return false;
   const client = await provider.Client.find(clientId);
   if (client === undefined) return false;
   const redirectUris = client.redirectUris as string[] | undefined;

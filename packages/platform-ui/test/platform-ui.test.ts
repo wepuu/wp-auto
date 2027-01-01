@@ -31,7 +31,7 @@ test('production requires protected local signing configuration', () => {
     WEPUU_STATUS_URL: 'https://status.wepuu.dev/',
     WEPUU_DATA_REGION_LABEL: 'Provider region pending final selection',
     WEPUU_TRUSTED_PROXY_CIDRS_JSON: '["10.0.0.0/24"]',
-    WEPUU_RELEASE_VERSION: '0.5.0',
+    WEPUU_RELEASE_VERSION: '0.5.1',
     WEPUU_RELEASE_REVISION: 'a'.repeat(40),
     WEPUU_IDENTITY_PROVIDER_LABEL: 'Production OIDC',
     WEPUU_RETENTION_POLICY_VERSION: '2026-10-07',
@@ -50,7 +50,7 @@ test('readiness reports categories without exposing secret values or paths', () 
   const environment = {
     WEPUU_DEPLOYMENT_MODE: 'test',
     WEPUU_CONTROL_PUBLIC_ORIGIN: 'https://platform.example.test',
-    WEPUU_RELEASE_VERSION: '0.5.0',
+    WEPUU_RELEASE_VERSION: '0.5.1',
     WEPUU_RELEASE_REVISION: 'b'.repeat(40),
     WEPUU_IDENTITY_PROVIDER_LABEL: 'Test OIDC',
     WEPUU_RETENTION_POLICY_VERSION: '2026-10-07',
@@ -90,4 +90,22 @@ test('product shell carries keyboard, landmark, mobile and reduced-motion afford
   assert.match(UI_STYLES, /:focus-visible/u);
   assert.match(UI_STYLES, /prefers-reduced-motion:no-preference/u);
   assert.match(UI_STYLES, /@media\(max-width:800px\)/u);
+});
+
+test('language switcher exposes two accessible choices and escapes localized metadata', () => {
+  const deployment = loadPublicDeploymentConfig({ WEPUU_DEPLOYMENT_MODE: 'test' });
+  const page = renderShell({
+    title: 'Overview', eyebrow: 'Security', active: 'overview', deployment, body: '<h1>Overview</h1>',
+    tenantId: 'workspace', role: 'owner',
+    searchItems: [{ label: 'client', chinese: 'client" data-untrusted="value<svg>', href: '/app' }]
+  });
+  assert.match(page, /<html lang="en">/u);
+  assert.equal(page.match(/role="menuitemradio"/gu)?.length, 2);
+  assert.match(page, /aria-checked="true" value="en"/u);
+  assert.match(page, /aria-checked="false" value="zh-CN"/u);
+  assert.match(page, /data-zh="概览">Overview/u);
+  assert.match(page, /data-zh="所有者">owner/u);
+  assert.match(page, /data-zh="client&quot; data-untrusted=&quot;value&lt;svg&gt;"/u);
+  assert.doesNotMatch(page, /" data-untrusted="/u);
+  assert.match(page, /src="\/assets\/console\/language\.js"/u);
 });

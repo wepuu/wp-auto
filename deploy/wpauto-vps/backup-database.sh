@@ -8,7 +8,13 @@ backup_root="/opt/wpauto/backups"
 daily_dir="${backup_root}/daily"
 weekly_dir="${backup_root}/weekly"
 container="wpauto-postgres-1"
+[[ $# == 0 || ( $# == 1 && "$1" == --prechange ) ]] || exit 2
+exec 9>/var/lock/wpauto-backup.lock
+flock -n 9 || exit 1
 stamp="$(date -u +%Y%m%d)"
+if [[ $# == 1 ]]; then
+  stamp="$stamp-prechange-$(date -u +%H%M%S)"
+fi
 name="wpauto-${stamp}.dump"
 container_tmp="/tmp/${name}"
 final="${daily_dir}/${name}"
@@ -16,8 +22,8 @@ final="${daily_dir}/${name}"
 [[ "$(realpath -m "$daily_dir")" == "/opt/wpauto/backups/daily" ]] || exit 1
 [[ "$(realpath -m "$weekly_dir")" == "/opt/wpauto/backups/weekly" ]] || exit 1
 install -d -m 0700 -o root -g root "$daily_dir" "$weekly_dir"
-if [[ -f "$final" && -f "${final}.sha256" ]]; then
-  sha256sum --check "${final}.sha256" >/dev/null \
+if [[ $# == 0 && -f "$final" && -f "${final}.sha256" ]]; then
+  sha256sum -c "${final}.sha256" >/dev/null \
     || { printf 'WEPUU_BACKUP_FAIL reason=existing_checksum\n' >&2; exit 1; }
   printf 'WEPUU_BACKUP_OK date=%s reused=true\n' "$stamp"
   exit 0
@@ -32,7 +38,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker exec "$container" pg_dump -Fc --no-owner --no-privileges \
+bash "$(dirname "$0")/check-backup-roles.sh" "$container"
+docker exec "$container" pg_dump -Fc \
   -U wpauto -d wpauto -f "$container_tmp"
 docker exec "$container" pg_restore -l "$container_tmp" >/dev/null
 docker cp "${container}:${container_tmp}" "$final" >/dev/null
