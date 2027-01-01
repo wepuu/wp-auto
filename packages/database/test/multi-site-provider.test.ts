@@ -471,7 +471,7 @@ async function runProviderTest(t: TestContext, guarded: boolean): Promise<void> 
       holder.release();
     }
     assert.deepEqual(await pending, [true, true, true]);
-    assert.equal((await pool.query('SELECT count(*)::int AS n FROM oauth.revocation_outbox')).rows[0]?.n, 2);
+    assert.equal((await pool.query<{ n: number }>('SELECT count(*)::int AS n FROM oauth.revocation_outbox')).rows[0]?.n, 2);
   });
   if (guarded) await t.test('concurrent control revocation expires the committed successor and fences late writes', async () => {
     const grantId = 'grant_MULTISITE_RENEWED';
