@@ -443,6 +443,36 @@ async function runProviderTest(t: TestContext, guarded: boolean): Promise<void> 
   assert.equal(events.rowCount, 2, 'one_event_per_grant');
   assert.equal(events.rows.filter((r) => r.grant_id === grants[0] && r.reason === 'refresh_replay').length, 1);
   assert.equal(events.rows.filter((r) => r.grant_id === grants[1] && r.reason === 'token_revoked').length, 1);
+  if (guarded) await t.test('parallel provider cleanup serializes only the same grant', async () => {
+    const holder = await pool.connect();
+    const codec = new SecretArtifactCodec([randomBytes(32)]);
+    const adapters = ['AccessToken', 'RefreshToken', 'AuthorizationCode'].map(model =>
+      new PostgresOidcAdapter(model, database, codec));
+    let pending: Promise<boolean[]> | undefined;
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 2901))', [grants[0]]);
+      const pid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid;
+      assert.ok(pid);
+      pending = Promise.all(adapters.map(adapter => adapter.revokeByGrantId(grants[0]).then(() => true, () => false)));
+      let waiting = 0;
+      for (let i = 0; i < 100 && waiting < adapters.length; i++) {
+        const result = await holder.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_locks waiter JOIN pg_locks owner
+             USING (database, classid, objid, objsubid, locktype)
+           WHERE owner.pid=$1 AND owner.granted AND owner.locktype='advisory' AND NOT waiter.granted`, [pid]);
+        waiting = result.rows[0]?.n ?? 0;
+        if (waiting < adapters.length) await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.equal(waiting, adapters.length);
+      await new PostgresOidcAdapter('AccessToken', database, codec).revokeByGrantId(grants[1]);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+    assert.deepEqual(await pending, [true, true, true]);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM oauth.revocation_outbox')).rows[0]?.n, 2);
+  });
   if (guarded) await t.test('concurrent control revocation expires the committed successor and fences late writes', async () => {
     const grantId = 'grant_MULTISITE_RENEWED';
     await pool.query(`INSERT INTO platform.grants

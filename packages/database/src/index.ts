@@ -1531,6 +1531,9 @@ export class PostgresOidcAdapter {
 
   async revokeByGrantId(grantId: string): Promise<void> {
     await this.#database.withAuthorizationService(async (client) => {
+      // Provider fans out by model, but each adapter cleans up the whole grant.
+      // Serialize before either expiring or deleting any of its artifacts.
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 2901))', [grantId]);
       if (this.#model === 'RefreshToken') {
         await client.query(
           'SELECT oauth.revoke_refresh_grant($1, now(), $2)',
